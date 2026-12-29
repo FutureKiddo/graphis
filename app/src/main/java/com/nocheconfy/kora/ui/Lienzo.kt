@@ -112,7 +112,12 @@ fun Lienzo(
 
     val v = vista.value
     // de qué herramienta, color y grosor salió cada brocha (para guardar el trazo con la suya)
-    val origen = remember { HashMap<Brush, Ajustes>() }
+    // (con el deslizador sale una brocha en cada paso: se guardan solo las últimas)
+    val origen = remember {
+        object : LinkedHashMap<Brush, Ajustes>() {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Brush, Ajustes>?) = size > 48
+        }
+    }
     val brocha = remember(herramienta, color, grosor) {
         if (!herramienta.dibuja) null else Pinceles.brocha(herramienta, color, grosor).also {
             origen[it] = Ajustes(herramienta, color, grosor, radioGoma, soloLapiz, accionBoton)

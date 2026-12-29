@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Calendar
+import kotlin.math.abs
 
 /** El estado de la app: la biblioteca y lo que se recuerda entre visitas (herramienta, colores, «Solo lápiz»). */
 class Kora(contexto: Context) {
@@ -60,7 +61,13 @@ class Kora(contexto: Context) {
 
     // cada herramienta recuerda su color y su grosor, como los bolígrafos de Samsung Notes
     private val colores = mutableStateOf(Herramienta.entries.associateWith { colorGuardado(it) })
-    private val niveles = mutableStateOf(Herramienta.entries.associateWith { prefs.getInt("nivel_${it.id}", 1) })
+    private val grosores = mutableStateOf(Herramienta.entries.associateWith { grosorGuardado(it) })
+
+    /** El grosor guardado; si aún no hay (versiones de antes del deslizador), el de Fino, Medio o Grueso que tenía. */
+    private fun grosorGuardado(h: Herramienta): Float {
+        val g = prefs.getFloat("grosor_${h.id}", -1f)
+        return if (g > 0f) g.coerceIn(h.minimo, h.maximo) else h.grosor(prefs.getInt("nivel_${h.id}", 1))
+    }
 
     private fun colorGuardado(h: Herramienta): Int {
         val defecto = if (h == Herramienta.SUBRAYADOR) 0xFFE0A93B.toInt() else 0xFF1D1D1F.toInt()
@@ -68,8 +75,10 @@ class Kora(contexto: Context) {
     }
 
     fun color(h: Herramienta = herramienta): Int = colores.value[h] ?: 0xFF1D1D1F.toInt()
-    fun nivel(h: Herramienta = herramienta): Int = niveles.value[h] ?: 1
-    fun grosor(h: Herramienta = herramienta): Float = h.grosor(nivel(h))
+    fun grosor(h: Herramienta = herramienta): Float = grosores.value[h] ?: h.grosor(1)
+
+    /** Si el grosor de ahora es Fino (0), Medio (1) o Grueso (2); -1 si es otro, puesto con el deslizador. */
+    fun nivel(h: Herramienta = herramienta): Int = (0..2).firstOrNull { abs(h.grosor(it) - grosor(h)) < 0.01f } ?: -1
 
     fun elige(h: Herramienta) {
         herramienta = h
@@ -85,9 +94,14 @@ class Kora(contexto: Context) {
         prefs.edit().putString("recientes", recientes.joinToString(",") { (it.toLong() and 0xFFFFFFFFL).toString() }).apply()
     }
 
-    fun eligeNivel(n: Int) {
-        niveles.value = niveles.value + (herramienta to n)
-        prefs.edit().putInt("nivel_${herramienta.id}", n).apply()
+    fun eligeNivel(n: Int) = ponGrosor(herramienta.grosor(n))
+
+    /** Mientras se arrastra el deslizador no se guarda en cada paso: solo al soltar (guarda = true). */
+    fun ponGrosor(g: Float, guarda: Boolean = true) {
+        val h = herramienta
+        val v = g.coerceIn(h.minimo, h.maximo)
+        if (grosores.value[h] != v) grosores.value = grosores.value + (h to v)
+        if (guarda) prefs.edit().putFloat("grosor_${h.id}", v).apply()
     }
 
     fun ponSoloLapiz(v: Boolean) {

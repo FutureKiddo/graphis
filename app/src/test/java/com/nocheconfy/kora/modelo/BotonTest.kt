@@ -51,3 +51,41 @@ class MuestraTest {
         assertTrue(Muestra.ondas(presion = false).all { it.presion.isNaN() })
     }
 }
+
+class GrosorTest {
+    @Test
+    fun losExtremosDelDeslizadorSonElMinimoYElMaximo() {
+        for (h in Herramienta.entries) {
+            assertEquals(h.minimo, h.grosorEn(0f), 1e-4f)
+            assertEquals(h.maximo, h.grosorEn(1f), 1e-3f)
+            assertEquals(1, h.numero(h.minimo))
+            assertEquals(100, h.numero(h.maximo))
+        }
+    }
+
+    @Test
+    fun irYVolverDaLaMismaPosicion() {
+        for (h in Herramienta.entries) {
+            for (p in listOf(0f, 0.1f, 0.33f, 0.5f, 0.77f, 1f)) {
+                assertEquals(p, h.posicionDe(h.grosorEn(p)), 1e-4f)
+            }
+        }
+    }
+
+    @Test
+    fun finoMedioYGruesoCabenEnElDeslizadorYVanEnOrden() {
+        for (h in Herramienta.entries) {
+            val p = (0..2).map { h.posicionDe(h.grosor(it)) }
+            assertTrue("$h", p[0] > 0f && p[2] < 1f)
+            assertTrue("$h", p[0] < p[1] && p[1] < p[2])
+        }
+    }
+
+    @Test
+    fun fueraDelDeslizadorSeQuedaEnElBorde() {
+        val h = Herramienta.PLUMA
+        assertEquals(0f, h.posicionDe(0.01f), 0f)
+        assertEquals(1f, h.posicionDe(999f), 0f)
+        assertEquals(h.maximo, h.grosorEn(3f), 1e-3f)
+    }
+}

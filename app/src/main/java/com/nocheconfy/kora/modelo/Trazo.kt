@@ -1,7 +1,10 @@
 package com.nocheconfy.kora.modelo
 
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /** Las herramientas del lienzo, en el orden de la barra. El id es el que se guarda en el archivo: no se cambia. */
 enum class Herramienta(val id: Int, val nombre: String, val descripcion: String) {
@@ -28,6 +31,46 @@ enum class Herramienta(val id: Int, val nombre: String, val descripcion: String)
         }
         return base[nivel.coerceIn(0, 2)]
     }
+
+    /** Lo más fino que deja el deslizador (en el borrador, el radio en píxeles de la pantalla). */
+    val minimo: Float
+        get() = when (this) {
+            PLUMA -> 0.8f
+            LAPIZ -> 0.6f
+            PINCEL -> 1.5f
+            CALIGRAFIA -> 1.5f
+            ROTULADOR -> 1.2f
+            SUBRAYADOR -> 5f
+            BORRADOR -> 4f
+        }
+
+    /** Lo más gordo que deja el deslizador. */
+    val maximo: Float
+        get() = when (this) {
+            PLUMA -> 24f
+            LAPIZ -> 16f
+            PINCEL -> 60f
+            CALIGRAFIA -> 44f
+            ROTULADOR -> 44f
+            SUBRAYADOR -> 90f
+            BORRADOR -> 120f
+        }
+
+    /**
+     * El grosor en un punto del deslizador (0 abajo, 1 arriba). Crece en proporción, no a saltos iguales:
+     * así la parte fina, donde un poco se nota mucho, ocupa tanto como la gorda.
+     */
+    fun grosorEn(posicion: Float): Float = minimo * (maximo / minimo).pow(posicion.coerceIn(0f, 1f))
+
+    /** Dónde cae un grosor en el deslizador, de 0 a 1. */
+    fun posicionDe(grosor: Float): Float {
+        if (grosor <= minimo) return 0f
+        if (grosor >= maximo) return 1f
+        return (ln(grosor / minimo) / ln(maximo / minimo)).coerceIn(0f, 1f)
+    }
+
+    /** El número que se enseña, de 1 a 100. */
+    fun numero(grosor: Float): Int = (posicionDe(grosor) * 99f).roundToInt() + 1
 
     companion object {
         fun de(id: Int): Herramienta = entries.firstOrNull { it.id == id } ?: PLUMA

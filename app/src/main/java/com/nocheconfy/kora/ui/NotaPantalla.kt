@@ -119,6 +119,9 @@ fun NotaPantalla(kora: Kora, id: String, alVolver: () -> Unit) {
         aviso = t
     }
     var tamLienzo by remember { mutableStateOf(IntSize.Zero) }
+    // mientras se mueve el deslizador del grosor se ve en la hoja cómo de gordo queda
+    var ajustandoGrosor by remember { mutableStateOf(false) }
+    val alArrastrarGrosor = { v: Boolean -> ajustandoGrosor = v }
 
     fun guardaAhora(h: Hoja) {
         if (!h.sucio) return
@@ -198,7 +201,7 @@ fun NotaPantalla(kora: Kora, id: String, alVolver: () -> Unit) {
     val herramienta = kora.herramienta
     val color = kora.color()
     val grosor = kora.grosor()
-    val radioGoma = Herramienta.BORRADOR.grosor(kora.nivel(Herramienta.BORRADOR))
+    val radioGoma = kora.grosor(Herramienta.BORRADOR)
     val puedeDeshacer = revision >= 0 && hoja.editor.puedeDeshacer
     val puedeRehacer = revision >= 0 && hoja.editor.puedeRehacer
     val deshaz = { if (hoja.editor.deshaz()) cambio() }
@@ -246,6 +249,7 @@ fun NotaPantalla(kora: Kora, id: String, alVolver: () -> Unit) {
                 // mientras se lee la página no se puede dibujar encima
                 Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
             }
+            if (ajustandoGrosor) VistaGrosor(kora, vista.value?.escala ?: 1f, Modifier.align(Alignment.Center))
         }
     }
 
@@ -268,6 +272,7 @@ fun NotaPantalla(kora: Kora, id: String, alVolver: () -> Unit) {
                 alAjustar = ajusta,
                 alMasColores = { ventana = Ventanita.COLORES },
                 alPincel = { ventana = Ventanita.PINCEL },
+                alArrastrarGrosor = alArrastrarGrosor,
                 alSoloLapiz = {
                     val v = !kora.soloLapiz
                     kora.ponSoloLapiz(v)
@@ -302,7 +307,15 @@ fun NotaPantalla(kora: Kora, id: String, alVolver: () -> Unit) {
                 )
                 if (!media) FilaHerramientas(kora, alMasColores = { ventana = Ventanita.COLORES }, alPincel = { ventana = Ventanita.PINCEL })
                 Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (media) RielIzquierdo(kora, conHerramientas = !ancha, alMasColores = { ventana = Ventanita.COLORES }, alPincel = { ventana = Ventanita.PINCEL })
+                    if (media) {
+                        RielIzquierdo(
+                            kora,
+                            conHerramientas = !ancha,
+                            alMasColores = { ventana = Ventanita.COLORES },
+                            alPincel = { ventana = Ventanita.PINCEL },
+                            alArrastrarGrosor = alArrastrarGrosor,
+                        )
+                    }
                     lienzo(Modifier.weight(1f).fillMaxHeight())
                     if (media) {
                         RielPaginas(
@@ -513,60 +526,51 @@ private fun Herramientas(kora: Kora, vertical: Boolean, alPincel: () -> Unit, fo
 private val NOMBRES_GROSOR = listOf("Fino", "Medio", "Grueso")
 private val PUNTOS_GROSOR = listOf(7.dp, 11.dp, 17.dp)
 
-@Composable
-private fun Grosores(kora: Kora) {
-    for (i in 0..2) {
-        val activo = kora.nivel() == i
-        Box(
-            Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
-                .background(if (activo) Tema.encima else Color.Transparent)
-                .clickable(role = Role.Button) { kora.eligeNivel(i) }
-                .semantics { contentDescription = NOMBRES_GROSOR[i] },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.size(PUNTOS_GROSOR[i]).clip(RoundedCornerShape(50)).background(Tema.texto))
-        }
-    }
-}
-
-/** En pantalla completa no caben los tres grosores: un botón con el grosor de ahora que abre la ventana del pincel. */
+/** En el móvil no cabe el deslizador: un botón con el grosor de ahora que abre la ventana del pincel. */
 @Composable
 private fun BotonGrosor(kora: Kora, alPulsar: () -> Unit) {
-    val i = kora.nivel()
+    val h = kora.herramienta
+    val g = kora.grosor()
+    val punto = 6.dp + 16.dp * h.posicionDe(g)
     Box(
         Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
             .clickable(role = Role.Button, onClick = alPulsar)
-            .semantics { contentDescription = "Grosor: ${NOMBRES_GROSOR[i]}. Pulsa para cambiarlo" },
+            .semantics { contentDescription = "Grosor ${h.numero(g)}. Pulsa para cambiarlo" },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(PUNTOS_GROSOR[i]).clip(RoundedCornerShape(50)).background(Tema.texto))
+        Box(Modifier.size(punto).clip(RoundedCornerShape(50)).background(Tema.texto))
     }
 }
 
-/** Cómo pinta la herramienta elegida, con un trazo de muestra en cada grosor. */
+/** Cómo pinta la herramienta elegida: un trazo de muestra que cambia mientras se mueve el grosor. */
 @Composable
 private fun VentanaPincel(kora: Kora, alCerrar: () -> Unit) {
     val h = kora.herramienta
+    val g = kora.grosor(h)
     Ventana(h.nombre, alCerrar) {
         Texto(h.descripcion, Tema.estilo(15.sp, color = Tema.textoSuave))
-        if (h.dibuja) {
+        if (h.dibuja) MuestraPincel(h, kora.color(h), g, Modifier.fillMaxWidth().height(96.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Texto("Grosor", Tema.estilo(14.sp, 600), lineas = 1)
+            DeslizadorGrosor(kora, vertical = false, modifier = Modifier.weight(1f).height(44.dp))
+            Texto("${h.numero(g)}", Tema.estilo(15.sp, 600), modifier = Modifier.widthIn(min = 32.dp), lineas = 1)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (i in 0..2) {
                 val activo = kora.nivel(h) == i
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    Modifier.clip(RoundedCornerShape(12.dp))
                         .background(if (activo) Tema.encima else Color.Transparent)
-                        .clickable(role = Role.Button) { kora.eligeNivel(i); alCerrar() }
+                        .clickable(role = Role.Button) { kora.eligeNivel(i) }
                         .semantics { contentDescription = NOMBRES_GROSOR[i] + if (activo) ", elegido" else "" }
-                        .padding(8.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Texto(NOMBRES_GROSOR[i], Tema.estilo(14.sp, 600), modifier = Modifier.width(76.dp), lineas = 1)
-                    MuestraPincel(h, kora.color(h), h.grosor(i), Modifier.weight(1f).height(70.dp))
+                    Box(Modifier.size(PUNTOS_GROSOR[i]).clip(RoundedCornerShape(50)).background(Tema.texto))
+                    Texto(NOMBRES_GROSOR[i], Tema.estilo(14.sp, 500), lineas = 1)
                 }
             }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Grosores(kora) }
         }
     }
 }
@@ -580,9 +584,11 @@ private fun MuestraPincel(h: Herramienta, color: Int, grosor: Float, modifier: M
     }
     Canvas(modifier.clip(RoundedCornerShape(10.dp)).background(Tema.papel)) {
         val s = trazo ?: return@Canvas
-        // las ondas miden 336 × 56 unidades; se dejan márgenes para el grosor
-        val ancho = 336f + 24f
-        val alto = 56f + 24f
+        // las ondas miden 336 × 56 unidades; el margen cabe el grosor más gordo de la herramienta
+        // (y es fijo: al mover el deslizador la muestra engorda de verdad, no cambia de zoom)
+        val margen = h.maximo * (if (h == Herramienta.PINCEL) 0.95f else 0.55f)
+        val ancho = 336f + 2f * margen
+        val alto = 56f + 2f * margen
         val e = minOf(size.width / ancho, size.height / alto)
         val m = android.graphics.Matrix().apply {
             setScale(e, e)
@@ -637,7 +643,13 @@ private fun Separador(vertical: Boolean) {
 }
 
 @Composable
-private fun RielIzquierdo(kora: Kora, conHerramientas: Boolean, alMasColores: () -> Unit, alPincel: () -> Unit) {
+private fun RielIzquierdo(
+    kora: Kora,
+    conHerramientas: Boolean,
+    alMasColores: () -> Unit,
+    alPincel: () -> Unit,
+    alArrastrarGrosor: (Boolean) -> Unit,
+) {
     Column(
         Modifier.padding(start = 10.dp, end = 6.dp).width(60.dp)
             .clip(RoundedCornerShape(16.dp)).background(Tema.panel)
@@ -650,7 +662,8 @@ private fun RielIzquierdo(kora: Kora, conHerramientas: Boolean, alMasColores: ()
             Herramientas(kora, vertical = true, alPincel = alPincel, fondo = Color.Transparent)
             Separador(vertical = true)
         }
-        Grosores(kora)
+        DeslizadorGrosor(kora, vertical = true, modifier = Modifier.size(44.dp, 170.dp), alArrastrar = alArrastrarGrosor)
+        NumeroGrosor(kora, alPincel)
         Separador(vertical = true)
         Colores(kora)
         BotonMasColores(kora, alMasColores)
@@ -667,7 +680,7 @@ private fun FilaHerramientas(kora: Kora, alMasColores: () -> Unit, alPincel: () 
     ) {
         Herramientas(kora, vertical = false, alPincel = alPincel)
         Separador(vertical = false)
-        Grosores(kora)
+        BotonGrosor(kora, alPincel)
         Separador(vertical = false)
         Colores(kora)
         BotonMasColores(kora, alMasColores)
@@ -775,11 +788,26 @@ private fun PantallaCompleta(
     alAjustar: () -> Unit,
     alMasColores: () -> Unit,
     alPincel: () -> Unit,
+    alArrastrarGrosor: (Boolean) -> Unit,
     alSoloLapiz: () -> Unit,
     estrecha: Boolean,
 ) {
     val porcentaje = vista?.porcentaje ?: 100
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
+        val altoPantalla = maxHeight
+        // el grosor a la izquierda, a media altura: a mano sin tapar las barras de arriba y de abajo
+        Flotante(Modifier.align(Alignment.CenterStart)) {
+            Column(Modifier.padding(vertical = 8.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                DeslizadorGrosor(
+                    kora,
+                    vertical = true,
+                    modifier = Modifier.size(44.dp, minOf(220.dp, altoPantalla * 0.34f)),
+                    alArrastrar = alArrastrarGrosor,
+                )
+                NumeroGrosor(kora, alPincel)
+            }
+        }
+
         Flotante(Modifier.align(Alignment.TopStart)) {
             Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BotonIcono(Iconos.salirPantallaCompleta, "Salir de la pantalla completa", alSalir)
@@ -804,7 +832,6 @@ private fun PantallaCompleta(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Herramientas(kora, vertical = true, alPincel = alPincel, fondo = Color.Transparent)
-                BotonGrosor(kora, alPincel)
                 Separador(vertical = true)
                 Colores(kora, cuantos = 4)
                 BotonMasColores(kora, alMasColores)
