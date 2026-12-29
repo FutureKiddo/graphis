@@ -46,6 +46,8 @@ object Iconos {
     val cuadricula = linea("M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z", 1.8f)
     val hojaHorizontal = linea("M3 6h14l4 4v8H3z M17 6v4h4")
     val lapizFino = linea("M4 20l1-4L16 5l3 3L8 19z M14 7l3 3")
+    /** Un lápiz de pie con el botón del lateral marcado. */
+    val botonLapiz = linea("M10 3h4v13l-2 5-2-5z M14 7.5h2.5v3H14", 1.8f)
 
     val herramienta: Map<Herramienta, ImageVector> = mapOf(
         Herramienta.PLUMA to linea("M12 3l5 7-5 11-5-11z M12 10v5"),

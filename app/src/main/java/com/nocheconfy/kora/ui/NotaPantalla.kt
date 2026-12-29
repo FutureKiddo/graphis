@@ -52,6 +52,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -68,12 +70,16 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.nocheconfy.kora.modelo.AccionBoton
+import com.nocheconfy.kora.modelo.Aparato
 import com.nocheconfy.kora.modelo.Editor
 import com.nocheconfy.kora.modelo.Fondo
 import com.nocheconfy.kora.modelo.Herramienta
+import com.nocheconfy.kora.modelo.Muestra
 import com.nocheconfy.kora.modelo.Nota
 import com.nocheconfy.kora.modelo.Trazo
 import com.nocheconfy.kora.modelo.Vista
+import com.nocheconfy.kora.tinta.Pinceles
 import com.nocheconfy.kora.tinta.Tinta
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -86,7 +92,7 @@ private class Hoja(val indice: Int) {
     var sucio = false
 }
 
-private enum class Ventanita { NADA, NOMBRE, FONDO, OPCIONES, COLORES, BORRAR_PAGINA }
+private enum class Ventanita { NADA, NOMBRE, FONDO, OPCIONES, COLORES, BORRAR_PAGINA, PINCEL, BOTON }
 
 @Composable
 fun NotaPantalla(kora: Kora, id: String, alVolver: () -> Unit) {
@@ -107,6 +113,11 @@ fun NotaPantalla(kora: Kora, id: String, alVolver: () -> Unit) {
     var completa by rememberSaveable { mutableStateOf(false) }
     var ventana by remember { mutableStateOf(Ventanita.NADA) }
     var aviso by remember { mutableStateOf<String?>(null) }
+    var avisoMs by remember { mutableStateOf(4500L) }
+    fun avisa(t: String, ms: Long = 4500L) {
+        avisoMs = ms
+        aviso = t
+    }
     var tamLienzo by remember { mutableStateOf(IntSize.Zero) }
 
     fun guardaAhora(h: Hoja) {
@@ -157,9 +168,27 @@ fun NotaPantalla(kora: Kora, id: String, alVolver: () -> Unit) {
     }
     LaunchedEffect(aviso) {
         if (aviso != null) {
-            delay(4500)
+            delay(avisoMs)
             aviso = null
         }
+    }
+
+    // la primera vez que se nota el botón del lateral del lápiz: qué hace y dónde se cambia
+    DisposableEffect(Unit) {
+        BotonLapiz.alNotarlo = {
+            if (!kora.avisoBoton) {
+                kora.vistoAvisoBoton()
+                avisa(
+                    when (kora.accionBoton) {
+                        AccionBoton.BORRAR -> "Botón del lápiz: mientras lo mantienes, borras. Puedes cambiarlo en Más opciones."
+                        AccionBoton.MOVER -> "Botón del lápiz: mientras lo mantienes, mueves la hoja. Puedes cambiarlo en Más opciones."
+                        AccionBoton.NADA -> "Botón del lápiz: ahora no hace nada. Puedes darle un uso en Más opciones."
+                    },
+                    6000L,
+                )
+            }
+        }
+        onDispose { BotonLapiz.alNotarlo = null }
     }
 
     BackHandler {
@@ -199,11 +228,12 @@ fun NotaPantalla(kora: Kora, id: String, alVolver: () -> Unit) {
                 grosor = grosor,
                 radioGoma = radioGoma,
                 soloLapiz = kora.soloLapiz,
+                accionBoton = kora.accionBoton,
                 alVerLapiz = {
                     if (!kora.avisoLapiz) {
                         kora.vistoAvisoLapiz()
                         kora.ponSoloLapiz(true)
-                        aviso = "Lápiz detectado: ahora solo dibuja el lápiz y con los dedos mueves la hoja."
+                        avisa("Lápiz detectado: ahora solo dibuja el lápiz y con los dedos mueves la hoja.")
                     }
                 },
                 alDibujar = { hoja.editor.pon(it); cambio() },
@@ -237,6 +267,16 @@ fun NotaPantalla(kora: Kora, id: String, alVolver: () -> Unit) {
                 alZoom = zoomCentro,
                 alAjustar = ajusta,
                 alMasColores = { ventana = Ventanita.COLORES },
+                alPincel = { ventana = Ventanita.PINCEL },
+                alSoloLapiz = {
+                    val v = !kora.soloLapiz
+                    kora.ponSoloLapiz(v)
+                    avisa(
+                        if (v) "Solo dibuja el lápiz. Con los dedos mueves la hoja y haces zoom."
+                        else "Ahora los dedos también dibujan.",
+                        2500L,
+                    )
+                },
                 estrecha = ancho < 720.dp,
             )
         } else {
@@ -258,10 +298,11 @@ fun NotaPantalla(kora: Kora, id: String, alVolver: () -> Unit) {
                     alFondo = { ventana = Ventanita.FONDO },
                     alCompleta = { completa = true },
                     alOpciones = { ventana = Ventanita.OPCIONES },
+                    alPincel = { ventana = Ventanita.PINCEL },
                 )
-                if (!media) FilaHerramientas(kora, alMasColores = { ventana = Ventanita.COLORES })
+                if (!media) FilaHerramientas(kora, alMasColores = { ventana = Ventanita.COLORES }, alPincel = { ventana = Ventanita.PINCEL })
                 Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (media) RielIzquierdo(kora, conHerramientas = !ancha, alMasColores = { ventana = Ventanita.COLORES })
+                    if (media) RielIzquierdo(kora, conHerramientas = !ancha, alMasColores = { ventana = Ventanita.COLORES }, alPincel = { ventana = Ventanita.PINCEL })
                     lienzo(Modifier.weight(1f).fillMaxHeight())
                     if (media) {
                         RielPaginas(
@@ -320,6 +361,22 @@ fun NotaPantalla(kora: Kora, id: String, alVolver: () -> Unit) {
             }
         }
         Ventanita.COLORES -> VentanaColores(kora, alCerrar = { ventana = Ventanita.NADA })
+        Ventanita.PINCEL -> VentanaPincel(kora, alCerrar = { ventana = Ventanita.NADA })
+        Ventanita.BOTON -> Ventana("Botón del lápiz", alCerrar = { ventana = Ventanita.NADA }) {
+            Texto("Mantén pulsado el botón del lateral del lápiz mientras tocas la hoja.", Tema.estilo(15.sp, color = Tema.textoSuave))
+            AccionBoton.entries.forEach { a ->
+                Opcion(
+                    texto = a.nombre + if (a == kora.accionBoton) "  · elegido" else "",
+                    icono = if (a == kora.accionBoton) Iconos.listo else when (a) {
+                        AccionBoton.BORRAR -> Iconos.herramienta.getValue(Herramienta.BORRADOR)
+                        AccionBoton.MOVER -> Iconos.dedos
+                        AccionBoton.NADA -> Iconos.herramienta.getValue(Herramienta.PLUMA)
+                    },
+                    alPulsar = { kora.ponAccionBoton(a); ventana = Ventanita.NADA },
+                )
+            }
+            Texto(kora.accionBoton.explica, Tema.pequeno)
+        }
         Ventanita.OPCIONES -> Ventana("Página ${pagina + 1} de ${nota.paginas}", alCerrar = { ventana = Ventanita.NADA }) {
             Opcion("Añadir una página", Iconos.mas, {
                 guardaAhora(hoja)
@@ -336,6 +393,7 @@ fun NotaPantalla(kora: Kora, id: String, alVolver: () -> Unit) {
                     { kora.ponSoloLapiz(!kora.soloLapiz); ventana = Ventanita.NADA },
                 )
             }
+            Opcion("Botón del lápiz: ${kora.accionBoton.nombre}", Iconos.botonLapiz, { ventana = Ventanita.BOTON })
             Opcion("Cambiar el nombre", Iconos.pagina, { ventana = Ventanita.NOMBRE })
             Opcion("Vaciar esta página", Iconos.herramienta.getValue(Herramienta.BORRADOR), {
                 if (hoja.editor.vacia() > 0) cambio()
@@ -379,6 +437,7 @@ private fun BarraNota(
     alFondo: () -> Unit,
     alCompleta: () -> Unit,
     alOpciones: () -> Unit,
+    alPincel: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().height(64.dp).background(Tema.panel).padding(horizontal = 10.dp),
@@ -399,7 +458,7 @@ private fun BarraNota(
         }
         if (conHerramientas) {
             Spacer(Modifier.weight(1f))
-            Herramientas(kora, vertical = false)
+            Herramientas(kora, vertical = false, alPincel = alPincel)
             Spacer(Modifier.weight(1f))
         }
         if (conSoloLapiz) {
@@ -418,12 +477,21 @@ private fun BarraNota(
     }
 }
 
-/** Las siete herramientas en su pastilla (en fila en la barra, en columna en el riel o en pantalla completa). */
+/**
+ * Las siete herramientas en su pastilla (en fila en la barra, en columna en el riel o en pantalla completa).
+ * Tocar la que ya está elegida abre su ventana: cómo pinta y los tres grosores.
+ */
 @Composable
-private fun Herramientas(kora: Kora, vertical: Boolean, fondo: Color = Tema.tarjeta) {
+private fun Herramientas(kora: Kora, vertical: Boolean, alPincel: () -> Unit, fondo: Color = Tema.tarjeta) {
     val botones: @Composable () -> Unit = {
         Herramienta.entries.forEach { h ->
-            BotonIcono(Iconos.herramienta.getValue(h), h.nombre, { kora.elige(h) }, activo = kora.herramienta == h)
+            val elegida = kora.herramienta == h
+            BotonIcono(
+                Iconos.herramienta.getValue(h),
+                if (elegida) "${h.nombre}: grosor y cómo pinta" else h.nombre,
+                { if (elegida) alPincel() else kora.elige(h) },
+                activo = elegida,
+            )
         }
     }
     if (vertical) {
@@ -457,6 +525,75 @@ private fun Grosores(kora: Kora) {
             contentAlignment = Alignment.Center,
         ) {
             Box(Modifier.size(PUNTOS_GROSOR[i]).clip(RoundedCornerShape(50)).background(Tema.texto))
+        }
+    }
+}
+
+/** En pantalla completa no caben los tres grosores: un botón con el grosor de ahora que abre la ventana del pincel. */
+@Composable
+private fun BotonGrosor(kora: Kora, alPulsar: () -> Unit) {
+    val i = kora.nivel()
+    Box(
+        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = alPulsar)
+            .semantics { contentDescription = "Grosor: ${NOMBRES_GROSOR[i]}. Pulsa para cambiarlo" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(PUNTOS_GROSOR[i]).clip(RoundedCornerShape(50)).background(Tema.texto))
+    }
+}
+
+/** Cómo pinta la herramienta elegida, con un trazo de muestra en cada grosor. */
+@Composable
+private fun VentanaPincel(kora: Kora, alCerrar: () -> Unit) {
+    val h = kora.herramienta
+    Ventana(h.nombre, alCerrar) {
+        Texto(h.descripcion, Tema.estilo(15.sp, color = Tema.textoSuave))
+        if (h.dibuja) {
+            for (i in 0..2) {
+                val activo = kora.nivel(h) == i
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(if (activo) Tema.encima else Color.Transparent)
+                        .clickable(role = Role.Button) { kora.eligeNivel(i); alCerrar() }
+                        .semantics { contentDescription = NOMBRES_GROSOR[i] + if (activo) ", elegido" else "" }
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Texto(NOMBRES_GROSOR[i], Tema.estilo(14.sp, 600), modifier = Modifier.width(76.dp), lineas = 1)
+                    MuestraPincel(h, kora.color(h), h.grosor(i), Modifier.weight(1f).height(70.dp))
+                }
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Grosores(kora) }
+        }
+    }
+}
+
+/** Un trazo de muestra pintado con el pincel de verdad, sobre papel. */
+@Composable
+private fun MuestraPincel(h: Herramienta, color: Int, grosor: Float, modifier: Modifier = Modifier) {
+    val trazo = remember(h, color, grosor) {
+        val t = Trazo(h, color, grosor, Aparato.LAPIZ, Muestra.ondas())
+        runCatching { Tinta.strokeCon(t, Pinceles.brocha(h, color, grosor)) }.getOrNull()
+    }
+    Canvas(modifier.clip(RoundedCornerShape(10.dp)).background(Tema.papel)) {
+        val s = trazo ?: return@Canvas
+        // las ondas miden 336 × 56 unidades; se dejan márgenes para el grosor
+        val ancho = 336f + 24f
+        val alto = 56f + 24f
+        val e = minOf(size.width / ancho, size.height / alto)
+        val m = android.graphics.Matrix().apply {
+            setScale(e, e)
+            postTranslate((size.width - 336f * e) / 2f, (size.height - 56f * e) / 2f)
+        }
+        drawIntoCanvas { cc ->
+            val c = cc.nativeCanvas
+            c.save()
+            c.concat(m)
+            runCatching { Tinta.pintor.draw(c, s, m) }
+            c.restore()
         }
     }
 }
@@ -500,7 +637,7 @@ private fun Separador(vertical: Boolean) {
 }
 
 @Composable
-private fun RielIzquierdo(kora: Kora, conHerramientas: Boolean, alMasColores: () -> Unit) {
+private fun RielIzquierdo(kora: Kora, conHerramientas: Boolean, alMasColores: () -> Unit, alPincel: () -> Unit) {
     Column(
         Modifier.padding(start = 10.dp, end = 6.dp).width(60.dp)
             .clip(RoundedCornerShape(16.dp)).background(Tema.panel)
@@ -510,7 +647,7 @@ private fun RielIzquierdo(kora: Kora, conHerramientas: Boolean, alMasColores: ()
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (conHerramientas) {
-            Herramientas(kora, vertical = true, fondo = Color.Transparent)
+            Herramientas(kora, vertical = true, alPincel = alPincel, fondo = Color.Transparent)
             Separador(vertical = true)
         }
         Grosores(kora)
@@ -522,13 +659,13 @@ private fun RielIzquierdo(kora: Kora, conHerramientas: Boolean, alMasColores: ()
 
 /** En el móvil: todo en una fila que se desliza, debajo de la barra. */
 @Composable
-private fun FilaHerramientas(kora: Kora, alMasColores: () -> Unit) {
+private fun FilaHerramientas(kora: Kora, alMasColores: () -> Unit, alPincel: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(Tema.panel).horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Herramientas(kora, vertical = false)
+        Herramientas(kora, vertical = false, alPincel = alPincel)
         Separador(vertical = false)
         Grosores(kora)
         Separador(vertical = false)
@@ -637,15 +774,25 @@ private fun PantallaCompleta(
     alZoom: (Float) -> Unit,
     alAjustar: () -> Unit,
     alMasColores: () -> Unit,
+    alPincel: () -> Unit,
+    alSoloLapiz: () -> Unit,
     estrecha: Boolean,
 ) {
     val porcentaje = vista?.porcentaje ?: 100
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
         Flotante(Modifier.align(Alignment.TopStart)) {
-            Row(Modifier.padding(start = 4.dp, end = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BotonIcono(Iconos.salirPantallaCompleta, "Salir de la pantalla completa", alSalir)
-                Texto(nota.titulo, Tema.estilo(15.sp, 600), lineas = 1, modifier = Modifier.widthIn(max = 260.dp))
+                Texto(nota.titulo, Tema.estilo(15.sp, 600), lineas = 1, modifier = Modifier.widthIn(max = if (estrecha) 120.dp else 260.dp))
                 Texto("$porcentaje %", Tema.estilo(14.sp, color = Tema.textoGris))
+                Separador(vertical = false)
+                // «Solo lápiz» en un botón pequeño: encendido se ve el lápiz, apagado la mano
+                BotonIcono(
+                    if (kora.soloLapiz) Iconos.herramienta.getValue(Herramienta.LAPIZ) else Iconos.dedos,
+                    if (kora.soloLapiz) "Solo dibuja el lápiz. Pulsa para que los dedos también dibujen" else "Los dedos también dibujan. Pulsa para que solo dibuje el lápiz",
+                    alSoloLapiz,
+                    activo = kora.soloLapiz,
+                )
             }
         }
 
@@ -656,7 +803,8 @@ private fun PantallaCompleta(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Herramientas(kora, vertical = true, fondo = Color.Transparent)
+                Herramientas(kora, vertical = true, alPincel = alPincel, fondo = Color.Transparent)
+                BotonGrosor(kora, alPincel)
                 Separador(vertical = true)
                 Colores(kora, cuantos = 4)
                 BotonMasColores(kora, alMasColores)
@@ -672,25 +820,6 @@ private fun PantallaCompleta(
                 Texto("$porcentaje %", Tema.estilo(15.sp, 600), modifier = Modifier.widthIn(min = 64.dp))
                 BotonIcono(Iconos.mas, "Acercar", { alZoom(1.6f) })
                 Boton(if (estrecha) "Entera" else "Ver la página entera", alAjustar)
-            }
-        }
-
-        if (!estrecha) Flotante(Modifier.align(Alignment.BottomStart).width(300.dp)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Switch) { kora.ponSoloLapiz(!kora.soloLapiz) },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Interruptor(kora.soloLapiz)
-                    Texto("Solo dibuja el lápiz", Tema.estilo(15.sp, 600))
-                }
-                Texto(
-                    if (kora.soloLapiz) "Con los dedos mueves la hoja, con dos dedos haces zoom, y un toque con dos dedos deshace. La palma no pinta."
-                    else "Ahora los dedos también dibujan. Con dos dedos sigues moviendo y haciendo zoom.",
-                    Tema.estilo(13.sp, color = Tema.textoSuave),
-                )
             }
         }
 
@@ -720,18 +849,6 @@ private fun PantallaCompleta(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun Interruptor(encendido: Boolean) {
-    Box(
-        Modifier.width(44.dp).height(26.dp).clip(RoundedCornerShape(13.dp))
-            .background(if (encendido) Tema.acento else Color(0xFF3A3A40))
-            .padding(3.dp),
-        contentAlignment = if (encendido) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
-        Box(Modifier.size(20.dp).clip(RoundedCornerShape(50)).background(Tema.texto))
     }
 }
 

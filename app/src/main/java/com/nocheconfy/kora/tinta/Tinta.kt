@@ -1,10 +1,14 @@
 package com.nocheconfy.kora.tinta
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import androidx.ink.brush.Brush
 import androidx.ink.brush.InputToolType
+import androidx.ink.brush.StockTextureBitmapStore
+import androidx.ink.brush.TextureBitmapStore
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
@@ -18,11 +22,27 @@ import java.util.WeakHashMap
 
 /** Lo que une los trazos de Kora con androidx.ink: conversión en los dos sentidos y el dibujado. */
 object Tinta {
+    @Volatile private var almacen: StockTextureBitmapStore? = null
+
+    /** Las texturas de los pinceles (el grano del lápiz). Hay que llamar a [inicia] antes de dibujar nada. */
+    val texturas: TextureBitmapStore get() = almacen ?: error("Tinta.inicia no se ha llamado")
+
+    fun inicia(context: Context) {
+        if (almacen != null) return
+        synchronized(this) {
+            if (almacen == null) {
+                almacen = StockTextureBitmapStore(context.applicationContext.resources).also { s ->
+                    Herramienta.entries.forEach { runCatching { s.preloadStockBrushesTextures(Pinceles.familia(it)) } }
+                }
+            }
+        }
+    }
+
     /** Solo para el hilo de la pantalla. */
-    val pintor: CanvasStrokeRenderer by lazy { CanvasStrokeRenderer.create() }
+    val pintor: CanvasStrokeRenderer by lazy { CanvasStrokeRenderer.create(texturas) }
 
     // las miniaturas se hacen en el hilo del disco: con su propio renderer, que no se comparte
-    private val pintorMiniaturas: CanvasStrokeRenderer by lazy { CanvasStrokeRenderer.create() }
+    private val pintorMiniaturas: CanvasStrokeRenderer by lazy { CanvasStrokeRenderer.create(texturas) }
 
     // Trazo de Kora → Stroke de ink, hecho una sola vez por trazo (Trazo se compara por identidad).
     private val hechos = WeakHashMap<Trazo, Stroke>()
@@ -40,8 +60,10 @@ object Tinta {
         Aparato.DESCONOCIDO -> InputToolType.UNKNOWN
     }
 
-    private fun crea(t: Trazo): Stroke {
-        val brocha = Pinceles.brocha(t.herramienta, t.color, t.grosor)
+    private fun crea(t: Trazo): Stroke = strokeCon(t, Pinceles.brocha(t.herramienta, t.color, t.grosor))
+
+    /** El Stroke de un trazo con una brocha cualquiera (las muestras de los pinceles y las pruebas). */
+    fun strokeCon(t: Trazo, brocha: Brush): Stroke {
         val conTodo = runCatching { Stroke(brocha, lote(t, completo = true)) }
         // si algún dato opcional no cuadra (archivo raro), al menos la forma del trazo
         return conTodo.getOrElse { Stroke(brocha, lote(t, completo = false)) }

@@ -35,13 +35,17 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.IntSize
 import androidx.ink.authoring.compose.InProgressStrokes
+import androidx.ink.brush.Brush
+import com.nocheconfy.kora.modelo.AccionBoton
 import com.nocheconfy.kora.modelo.Caja
 import com.nocheconfy.kora.modelo.Goma
 import com.nocheconfy.kora.modelo.Herramienta
 import com.nocheconfy.kora.modelo.Nota
 import com.nocheconfy.kora.modelo.Punto
 import com.nocheconfy.kora.modelo.Trazo
+import com.nocheconfy.kora.modelo.UsoLapiz
 import com.nocheconfy.kora.modelo.Vista
+import com.nocheconfy.kora.modelo.usoDelLapiz
 import com.nocheconfy.kora.tinta.Pinceles
 import com.nocheconfy.kora.tinta.Tinta
 import kotlin.math.hypot
@@ -79,6 +83,7 @@ fun Lienzo(
     grosor: Float,
     radioGoma: Float,
     soloLapiz: Boolean,
+    accionBoton: AccionBoton,
     alVerLapiz: () -> Unit,
     alDibujar: (List<Trazo>) -> Unit,
     alBorrar: (List<Trazo>) -> Unit,
@@ -91,7 +96,7 @@ fun Lienzo(
     var ocultos by remember { mutableStateOf(emptySet<Trazo>()) }
     var cursorGoma by remember { mutableStateOf<Offset?>(null) }
 
-    val hoy by rememberUpdatedState(Ajustes(herramienta, color, grosor, radioGoma, soloLapiz))
+    val hoy by rememberUpdatedState(Ajustes(herramienta, color, grosor, radioGoma, soloLapiz, accionBoton))
     val avisos by rememberUpdatedState(Avisos(alVerLapiz, alDibujar, alBorrar, alDeshacer, alRehacer))
     val listaViva by rememberUpdatedState(trazos)
     val notaViva by rememberUpdatedState(nota)
@@ -105,9 +110,16 @@ fun Lienzo(
     }
 
     val v = vista.value
+    // de qué herramienta, color y grosor salió cada brocha (para guardar el trazo con la suya)
+    val origen = remember { HashMap<Brush, Ajustes>() }
     val brocha = remember(herramienta, color, grosor) {
-        if (herramienta.dibuja) Pinceles.brocha(herramienta, color, grosor) else null
+        if (!herramienta.dibuja) null else Pinceles.brocha(herramienta, color, grosor).also {
+            origen[it] = Ajustes(herramienta, color, grosor, radioGoma, soloLapiz, accionBoton)
+        }
     }
+    // InProgressStrokes guarda la primera función que recibe y no la cambia nunca:
+    // la nuestra lee la brocha del momento, así cada trazo nuevo sale con el pincel elegido
+    val brochaViva by rememberUpdatedState(brocha)
     val aMundo = remember(v) {
         Matrix().apply {
             if (v != null) setFrom(android.graphics.Matrix().apply { setTranslate(-v.dx, -v.dy); postScale(1f / v.escala, 1f / v.escala) })
@@ -191,11 +203,17 @@ fun Lienzo(
         if (v != null) {
             InProgressStrokes(
                 defaultBrush = brocha,
+                nextBrush = { brochaViva },
                 pointerEventToWorldTransform = aMundo,
                 maskPath = mascara,
+                textureBitmapStore = Tinta.texturas,
                 onStrokesFinished = { hechos ->
-                    val a = hoy
-                    val nuevos = hechos.mapNotNull { Tinta.trazo(it, a.herramienta, a.color, a.grosor) }
+                    val ahora = hoy
+                    val nuevos = hechos.mapNotNull {
+                        // el trazo se guarda con el pincel con el que empezó, no con el de ahora
+                        val a = origen[it.brush] ?: ahora
+                        Tinta.trazo(it, a.herramienta, a.color, a.grosor)
+                    }
                     if (nuevos.isNotEmpty()) avisos.alDibujar(nuevos)
                 },
             )
@@ -203,7 +221,14 @@ fun Lienzo(
     }
 }
 
-private data class Ajustes(val herramienta: Herramienta, val color: Int, val grosor: Float, val radioGoma: Float, val soloLapiz: Boolean)
+private data class Ajustes(
+    val herramienta: Herramienta,
+    val color: Int,
+    val grosor: Float,
+    val radioGoma: Float,
+    val soloLapiz: Boolean,
+    val accionBoton: AccionBoton,
+)
 
 private class Avisos(
     val alVerLapiz: () -> Unit,
@@ -267,7 +292,12 @@ private fun procesa(
                 if (!hoy.soloLapiz) avisos.alVerLapiz()
                 // la mano que ya estaba apoyada deja de mover o de dibujar
                 for ((id, r) in g.roles) if (g.tipos[id] == PointerType.Touch && r != Rol.IGNORA) g.roles[id] = Rol.IGNORA
-                if (hoy.herramienta == Herramienta.BORRADOR) Rol.BORRA else Rol.DIBUJA
+                // con el botón del lateral pulsado, lo que diga el ajuste «Botón del lápiz»
+                when (usoDelLapiz(hoy.herramienta, BotonLapiz.pulsado, hoy.accionBoton)) {
+                    UsoLapiz.DIBUJA -> Rol.DIBUJA
+                    UsoLapiz.BORRA -> Rol.BORRA
+                    UsoLapiz.MUEVE -> Rol.MUEVE
+                }
             }
             PointerType.Mouse -> when {
                 ev.buttons.isSecondaryPressed || ev.buttons.isTertiaryPressed -> Rol.MUEVE

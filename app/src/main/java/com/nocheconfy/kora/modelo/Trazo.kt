@@ -4,14 +4,14 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** Las herramientas del lienzo, en el orden de la barra. El id es el que se guarda en el archivo: no se cambia. */
-enum class Herramienta(val id: Int, val nombre: String) {
-    PLUMA(0, "Pluma"),
-    LAPIZ(1, "Lápiz"),
-    PINCEL(2, "Pincel"),
-    CALIGRAFIA(3, "Caligrafía"),
-    ROTULADOR(4, "Rotulador"),
-    SUBRAYADOR(5, "Subrayador"),
-    BORRADOR(6, "Borrador");
+enum class Herramienta(val id: Int, val nombre: String, val descripcion: String) {
+    PLUMA(0, "Pluma", "Fina y acabada en punta. Engorda un poco si aprietas."),
+    LAPIZ(1, "Lápiz", "Con grano, como en papel. Apretando poco deja un gris suave."),
+    PINCEL(2, "Pincel", "Muy sensible: fino si vas deprisa o aprietas poco, gordo si aprietas."),
+    CALIGRAFIA(3, "Caligrafía", "Plumilla plana: gruesa en un sentido y finísima en el otro."),
+    ROTULADOR(4, "Rotulador", "Redondo y siempre igual de gordo."),
+    SUBRAYADOR(5, "Subrayador", "Ancho y transparente, para resaltar sin tapar."),
+    BORRADOR(6, "Borrador", "Quita entero cada trazo que toca.");
 
     val dibuja: Boolean get() = this != BORRADOR
 

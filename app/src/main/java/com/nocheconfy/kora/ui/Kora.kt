@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.nocheconfy.kora.modelo.AccionBoton
 import com.nocheconfy.kora.modelo.Biblioteca
 import com.nocheconfy.kora.modelo.Carpeta
 import com.nocheconfy.kora.modelo.Estanteria
@@ -42,6 +43,14 @@ class Kora(contexto: Context) {
         private set
 
     var herramienta by mutableStateOf(Herramienta.de(prefs.getInt("herramienta", 0)))
+        private set
+
+    /** Qué hace el botón del lateral del lápiz. */
+    var accionBoton by mutableStateOf(AccionBoton.de(prefs.getInt("boton", AccionBoton.BORRAR.id)))
+        private set
+
+    /** Si ya se avisó de qué hace el botón del lápiz (la primera vez que se nota). */
+    var avisoBoton by mutableStateOf(prefs.getBoolean("avisoBoton", false))
         private set
 
     var recientes by mutableStateOf(
@@ -89,6 +98,16 @@ class Kora(contexto: Context) {
     fun vistoAvisoLapiz() {
         avisoLapiz = true
         prefs.edit().putBoolean("avisoLapiz", true).apply()
+    }
+
+    fun ponAccionBoton(a: AccionBoton) {
+        accionBoton = a
+        prefs.edit().putInt("boton", a.id).apply()
+    }
+
+    fun vistoAvisoBoton() {
+        avisoBoton = true
+        prefs.edit().putBoolean("avisoBoton", true).apply()
     }
 
     // ——— el disco: todo por un solo hilo, en orden (guardar, borrar una página y leer la siguiente nunca se cruzan) ———
