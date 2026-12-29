@@ -1,0 +1,53 @@
+package com.nocheconfy.kora
+
+import android.graphics.Color
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import com.nocheconfy.kora.ui.BibliotecaPantalla
+import com.nocheconfy.kora.ui.Kora
+import com.nocheconfy.kora.ui.NotaPantalla
+import com.nocheconfy.kora.ui.Tema
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
+        super.onCreate(savedInstanceState)
+        val kora = Kora.de(this)
+        setContent {
+            // la nota abierta (null = la biblioteca); se recuerda al girar la pantalla
+            var abierta by rememberSaveable { mutableStateOf<String?>(null) }
+            Box(Modifier.fillMaxSize().background(Tema.negro)) {
+                AnimatedContent(
+                    targetState = abierta,
+                    transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+                    label = "pantalla",
+                ) { id ->
+                    if (id == null) {
+                        BibliotecaPantalla(kora, alAbrir = { abierta = it })
+                    } else {
+                        NotaPantalla(kora, id, alVolver = { abierta = null })
+                    }
+                }
+            }
+        }
+    }
+}

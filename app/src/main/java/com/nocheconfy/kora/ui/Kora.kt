@@ -1,0 +1,268 @@
+package com.nocheconfy.kora.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.nocheconfy.kora.modelo.Biblioteca
+import com.nocheconfy.kora.modelo.Carpeta
+import com.nocheconfy.kora.modelo.Estanteria
+import com.nocheconfy.kora.modelo.Fondo
+import com.nocheconfy.kora.modelo.Herramienta
+import com.nocheconfy.kora.modelo.Nota
+import com.nocheconfy.kora.modelo.Trazo
+import com.nocheconfy.kora.tinta.Tinta
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Calendar
+
+/** El estado de la app: la biblioteca y lo que se recuerda entre visitas (herramienta, colores, «Solo lápiz»). */
+class Kora(contexto: Context) {
+    val biblioteca = Biblioteca(File(contexto.filesDir, "kora"))
+    private val prefs = contexto.getSharedPreferences("kora", Context.MODE_PRIVATE)
+
+    var estanteria by mutableStateOf(biblioteca.carga())
+        private set
+
+    /** Sube cada vez que cambia una miniatura, para que la biblioteca la vuelva a leer. */
+    var miniaturas by mutableIntStateOf(0)
+
+    var soloLapiz by mutableStateOf(prefs.getBoolean("soloLapiz", false))
+        private set
+
+    /** Si ya se avisó de que «Solo lápiz» se enciende solo al usar el lápiz. */
+    var avisoLapiz by mutableStateOf(prefs.getBoolean("avisoLapiz", false))
+        private set
+
+    var herramienta by mutableStateOf(Herramienta.de(prefs.getInt("herramienta", 0)))
+        private set
+
+    var recientes by mutableStateOf(
+        prefs.getString("recientes", "").orEmpty().split(',').mapNotNull { it.toLongOrNull()?.toInt() },
+    )
+        private set
+
+    // cada herramienta recuerda su color y su grosor, como los bolígrafos de Samsung Notes
+    private val colores = mutableStateOf(Herramienta.entries.associateWith { colorGuardado(it) })
+    private val niveles = mutableStateOf(Herramienta.entries.associateWith { prefs.getInt("nivel_${it.id}", 1) })
+
+    private fun colorGuardado(h: Herramienta): Int {
+        val defecto = if (h == Herramienta.SUBRAYADOR) 0xFFE0A93B.toInt() else 0xFF1D1D1F.toInt()
+        return prefs.getInt("color_${h.id}", defecto)
+    }
+
+    fun color(h: Herramienta = herramienta): Int = colores.value[h] ?: 0xFF1D1D1F.toInt()
+    fun nivel(h: Herramienta = herramienta): Int = niveles.value[h] ?: 1
+    fun grosor(h: Herramienta = herramienta): Float = h.grosor(nivel(h))
+
+    fun elige(h: Herramienta) {
+        herramienta = h
+        prefs.edit().putInt("herramienta", h.id).apply()
+    }
+
+    fun eligeColor(c: Int) {
+        val h = if (herramienta.dibuja) herramienta else Herramienta.PLUMA
+        colores.value = colores.value + (h to c)
+        prefs.edit().putInt("color_${h.id}", c).apply()
+        if (herramienta == Herramienta.BORRADOR) elige(Herramienta.PLUMA)
+        recientes = (listOf(c) + recientes.filter { it != c }).take(6)
+        prefs.edit().putString("recientes", recientes.joinToString(",") { (it.toLong() and 0xFFFFFFFFL).toString() }).apply()
+    }
+
+    fun eligeNivel(n: Int) {
+        niveles.value = niveles.value + (herramienta to n)
+        prefs.edit().putInt("nivel_${herramienta.id}", n).apply()
+    }
+
+    fun ponSoloLapiz(v: Boolean) {
+        soloLapiz = v
+        prefs.edit().putBoolean("soloLapiz", v).apply()
+    }
+
+    fun vistoAvisoLapiz() {
+        avisoLapiz = true
+        prefs.edit().putBoolean("avisoLapiz", true).apply()
+    }
+
+    // ——— el disco: todo por un solo hilo, en orden (guardar, borrar una página y leer la siguiente nunca se cruzan) ———
+
+    val disco: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val trabajo = CoroutineScope(SupervisorJob() + disco)
+    private val principal = Dispatchers.Main.immediate
+
+    /** Los trazos de una página. Si el archivo está roto se aparta (pagina-N.kora.roto) y la página empieza vacía. */
+    suspend fun leePagina(id: String, pagina: Int): List<Trazo> = withContext(disco) {
+        runCatching { biblioteca.leePagina(id, pagina) }.getOrElse {
+            val f = biblioteca.archivoPagina(id, pagina)
+            f.renameTo(File(f.parentFile, f.name + ".roto"))
+            emptyList()
+        }
+    }
+
+    /** Guarda la página y, si es la primera, la miniatura de la biblioteca. [alMiniatura] recibe la página en pequeño. */
+    fun guarda(n: Nota, pagina: Int, trazos: List<Trazo>, alMiniatura: (Bitmap) -> Unit = {}) {
+        val copia = trazos.toList()
+        trabajo.launch {
+            runCatching { biblioteca.guardaPagina(n.id, pagina, copia) }
+            if (pagina == 0) hazMiniatura(n, copia)
+            val pequena = runCatching { Tinta.miniatura(copia, n.ancho, n.alto, n.fondo, ANCHO_RIEL) }.getOrNull()
+            withContext(principal) {
+                nota(n.id)?.let { cambia(it.copy(cambiada = System.currentTimeMillis())) }
+                if (pagina == 0) miniaturas++
+                pequena?.let(alMiniatura)
+            }
+        }
+    }
+
+    /** La página [pagina] en pequeño, leída del disco (para la columna de páginas). */
+    suspend fun miniaturaPagina(n: Nota, pagina: Int): Bitmap? = withContext(disco) {
+        val t = runCatching { biblioteca.leePagina(n.id, pagina) }.getOrDefault(emptyList())
+        runCatching { Tinta.miniatura(t, n.ancho, n.alto, n.fondo, ANCHO_RIEL) }.getOrNull()
+    }
+
+    /** Vuelve a hacer la miniatura de la biblioteca (por ejemplo, al cambiar el fondo). */
+    fun rehazMiniatura(id: String) {
+        trabajo.launch {
+            val n = withContext(principal) { nota(id) } ?: return@launch
+            val t = runCatching { biblioteca.leePagina(id, 0) }.getOrDefault(emptyList())
+            hazMiniatura(n, t)
+            withContext(principal) { miniaturas++ }
+        }
+    }
+
+    private fun hazMiniatura(n: Nota, trazos: List<Trazo>) {
+        runCatching {
+            val bmp = Tinta.miniatura(trazos, n.ancho, n.alto, n.fondo, ANCHO_BIBLIOTECA)
+            val f = biblioteca.miniatura(n.id)
+            f.parentFile?.mkdirs()
+            val tmp = File(f.parentFile, f.name + ".tmp")
+            tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        }
+    }
+
+    fun anadePagina(id: String): Int {
+        val n = nota(id) ?: return 0
+        cambia(n.copy(paginas = n.paginas + 1, cambiada = System.currentTimeMillis()))
+        return n.paginas
+    }
+
+    /** Quita una página (si hay más de una): la nota cambia ya y los archivos se corren en el hilo del disco. */
+    fun quitaPagina(id: String, pagina: Int) {
+        val n = nota(id) ?: return
+        if (n.paginas <= 1) return
+        cambia(n.copy(paginas = n.paginas - 1, cambiada = System.currentTimeMillis()))
+        trabajo.launch {
+            runCatching { biblioteca.quitaPagina(id, pagina, n.paginas) }
+            if (pagina == 0) {
+                val t = runCatching { biblioteca.leePagina(id, 0) }.getOrDefault(emptyList())
+                hazMiniatura(n, t)
+                withContext(principal) { miniaturas++ }
+            }
+        }
+    }
+
+    // ——— notas y carpetas ———
+
+    private fun ponEstanteria(e: Estanteria) {
+        estanteria = e
+        biblioteca.guarda(e)
+    }
+
+    fun nota(id: String): Nota? = estanteria.notas.firstOrNull { it.id == id }
+
+    fun nuevaNota(horizontal: Boolean, carpeta: String?): Nota {
+        val ahora = System.currentTimeMillis()
+        val n = Nota(
+            id = Biblioteca.nuevoId(),
+            titulo = tituloDeHoy(),
+            carpeta = carpeta,
+            creada = ahora,
+            cambiada = ahora,
+            horizontal = horizontal,
+            fondo = Fondo.LISO,
+        )
+        ponEstanteria(estanteria.copy(notas = listOf(n) + estanteria.notas))
+        return n
+    }
+
+    fun cambia(n: Nota) {
+        ponEstanteria(estanteria.copy(notas = estanteria.notas.map { if (it.id == n.id) n else it }))
+    }
+
+    fun aPapelera(id: String) = nota(id)?.let { cambia(it.copy(papelera = System.currentTimeMillis())) }
+    fun restaura(id: String) = nota(id)?.let { cambia(it.copy(papelera = null)) }
+
+    fun borraParaSiempre(id: String) {
+        ponEstanteria(estanteria.copy(notas = estanteria.notas.filter { it.id != id }))
+        trabajo.launch { biblioteca.borraArchivos(id) }
+    }
+
+    fun vaciaPapelera() {
+        val fuera = estanteria.notas.filter { it.papelera != null }
+        ponEstanteria(estanteria.copy(notas = estanteria.notas - fuera.toSet()))
+        trabajo.launch { fuera.forEach { biblioteca.borraArchivos(it.id) } }
+    }
+
+    fun nuevaCarpeta(nombre: String, color: Int): Carpeta {
+        val c = Carpeta(Biblioteca.nuevoId(), nombre.trim().ifEmpty { "Carpeta" }, color)
+        ponEstanteria(estanteria.copy(carpetas = estanteria.carpetas + c))
+        return c
+    }
+
+    fun cambiaCarpeta(c: Carpeta) {
+        ponEstanteria(estanteria.copy(carpetas = estanteria.carpetas.map { if (it.id == c.id) c else it }))
+    }
+
+    /** Quita la carpeta; sus notas se quedan, sin carpeta. */
+    fun borraCarpeta(id: String) {
+        ponEstanteria(
+            Estanteria(
+                notas = estanteria.notas.map { if (it.carpeta == id) it.copy(carpeta = null) else it },
+                carpetas = estanteria.carpetas.filter { it.id != id },
+            ),
+        )
+    }
+
+    companion object {
+        @Volatile private var unica: Kora? = null
+
+        /** Una sola Kora por proceso: un solo hilo de disco aunque la actividad se vuelva a crear. */
+        fun de(contexto: Context): Kora = unica ?: synchronized(this) {
+            unica ?: Kora(contexto.applicationContext).also { unica = it }
+        }
+
+        /** Anchos en píxeles de las miniaturas: la de la biblioteca y la de la columna de páginas. */
+        const val ANCHO_BIBLIOTECA = 480
+        const val ANCHO_RIEL = 200
+
+        private val MESES = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+
+        fun tituloDeHoy(cal: Calendar = Calendar.getInstance()): String =
+            "Nota del ${cal.get(Calendar.DAY_OF_MONTH)} ${MESES[cal.get(Calendar.MONTH)]}"
+
+        /** «hace un momento», «hace 5 min», «hace 2 h», «ayer», «12 dic», «12 dic 2025». */
+        fun cuando(ms: Long, ahora: Long = System.currentTimeMillis()): String {
+            val d = (ahora - ms).coerceAtLeast(0)
+            val min = d / 60_000
+            if (min < 1) return "hace un momento"
+            if (min < 60) return "hace $min min"
+            val hoy = Calendar.getInstance().apply { timeInMillis = ahora }
+            val dia = Calendar.getInstance().apply { timeInMillis = ms }
+            fun mismoDia(a: Calendar, b: Calendar) = a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+            if (mismoDia(hoy, dia)) return "hace ${min / 60} h"
+            val ayer = (hoy.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+            if (mismoDia(ayer, dia)) return "ayer"
+            val base = "${dia.get(Calendar.DAY_OF_MONTH)} ${MESES[dia.get(Calendar.MONTH)]}"
+            return if (dia.get(Calendar.YEAR) == hoy.get(Calendar.YEAR)) base else "$base ${dia.get(Calendar.YEAR)}"
+        }
+    }
+}

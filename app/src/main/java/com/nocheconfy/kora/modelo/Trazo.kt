@@ -1,0 +1,94 @@
+package com.nocheconfy.kora.modelo
+
+import kotlin.math.max
+import kotlin.math.min
+
+/** Las herramientas del lienzo, en el orden de la barra. El id es el que se guarda en el archivo: no se cambia. */
+enum class Herramienta(val id: Int, val nombre: String) {
+    PLUMA(0, "Pluma"),
+    LAPIZ(1, "Lápiz"),
+    PINCEL(2, "Pincel"),
+    CALIGRAFIA(3, "Caligrafía"),
+    ROTULADOR(4, "Rotulador"),
+    SUBRAYADOR(5, "Subrayador"),
+    BORRADOR(6, "Borrador");
+
+    val dibuja: Boolean get() = this != BORRADOR
+
+    /** Grosor en unidades de la página para Fino, Medio y Grueso. */
+    fun grosor(nivel: Int): Float {
+        val base = when (this) {
+            PLUMA -> floatArrayOf(2.2f, 4f, 7.5f)
+            LAPIZ -> floatArrayOf(1.6f, 3f, 5.5f)
+            PINCEL -> floatArrayOf(5f, 10f, 20f)
+            CALIGRAFIA -> floatArrayOf(5f, 9f, 15f)
+            ROTULADOR -> floatArrayOf(4f, 8f, 14f)
+            SUBRAYADOR -> floatArrayOf(14f, 24f, 38f)
+            BORRADOR -> floatArrayOf(10f, 22f, 44f)
+        }
+        return base[nivel.coerceIn(0, 2)]
+    }
+
+    companion object {
+        fun de(id: Int): Herramienta = entries.firstOrNull { it.id == id } ?: PLUMA
+    }
+}
+
+/** Con qué se hizo el trazo. Sirve para saber si la presión es de verdad. */
+enum class Aparato(val id: Int) {
+    DESCONOCIDO(0), RATON(1), DEDO(2), LAPIZ(3);
+
+    companion object {
+        fun de(id: Int): Aparato = entries.firstOrNull { it.id == id } ?: DESCONOCIDO
+    }
+}
+
+/**
+ * Un punto del trazo en unidades de la página. [t] son los milisegundos desde que empezó el trazo.
+ * Lo que el aparato no da (la presión con el dedo, la inclinación con el ratón) va como NaN.
+ */
+data class Punto(
+    val x: Float,
+    val y: Float,
+    val t: Long = 0L,
+    val presion: Float = Float.NaN,
+    val inclinacion: Float = Float.NaN,
+    val orientacion: Float = Float.NaN,
+)
+
+/** Un rectángulo de la página. */
+data class Caja(val izq: Float, val arriba: Float, val der: Float, val abajo: Float) {
+    fun crecida(d: Float) = Caja(izq - d, arriba - d, der + d, abajo + d)
+    fun corta(otra: Caja) = izq <= otra.der && otra.izq <= der && arriba <= otra.abajo && otra.arriba <= abajo
+
+    companion object {
+        fun de(a: Punto, b: Punto) = Caja(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y))
+    }
+}
+
+/**
+ * Un trazo terminado. Se compara por identidad (no es data class): dos trazos iguales dibujados dos veces
+ * son dos trazos, y así deshacer y la goma quitan justo el que toca.
+ */
+class Trazo(
+    val herramienta: Herramienta,
+    val color: Int,
+    val grosor: Float,
+    val aparato: Aparato,
+    val puntos: List<Punto>,
+) {
+    init {
+        require(puntos.isNotEmpty()) { "un trazo necesita al menos un punto" }
+    }
+
+    val caja: Caja by lazy {
+        var x0 = Float.MAX_VALUE
+        var y0 = Float.MAX_VALUE
+        var x1 = -Float.MAX_VALUE
+        var y1 = -Float.MAX_VALUE
+        for (p in puntos) {
+            x0 = min(x0, p.x); y0 = min(y0, p.y); x1 = max(x1, p.x); y1 = max(y1, p.y)
+        }
+        Caja(x0, y0, x1, y1)
+    }
+}

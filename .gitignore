@@ -1,0 +1,21 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+
+# la clave de firma y sus contraseñas nunca van al repositorio
+key.properties
+*.p12
+*.jks
+*.keystore
+*-lineage.bin
+
+# referencia de diseño (se descarga del lienzo de diseño)
+diseno/
+
+# la nota interna del plan (lleva rutas de este PC)
+PLAN.md
