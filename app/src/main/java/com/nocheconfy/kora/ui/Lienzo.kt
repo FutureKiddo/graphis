@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
@@ -141,6 +142,8 @@ fun Lienzo(
 
     Box(
         modifier
+            // con zoom la hoja es mucho más grande que el hueco: sin recortar, tapaba las barras
+            .clipToBounds()
             .background(Tema.negro)
             .onSizeChanged { nuevo ->
                 val viejo = tam
