@@ -14,7 +14,19 @@ enum class Fondo(val id: String, val nombre: String) {
     }
 }
 
-data class Carpeta(val id: String, val nombre: String, val color: Int)
+/** Los cuadernos van en dos grupos: los de cada asignatura y los personales. El id es el que se guarda. */
+enum class TipoCuaderno(val id: String, val grupo: String, val uno: String) {
+    ASIGNATURA("asignatura", "Asignaturas", "Asignatura"),
+    PERSONAL("personal", "Personales", "Personal");
+
+    companion object {
+        // los cuadernos de antes de los grupos (y los que no se entienden) son personales
+        fun de(id: String?): TipoCuaderno = entries.firstOrNull { it.id == id } ?: PERSONAL
+    }
+}
+
+/** Un cuaderno (en el código y en el archivo se sigue llamando carpeta). */
+data class Carpeta(val id: String, val nombre: String, val color: Int, val tipo: TipoCuaderno = TipoCuaderno.PERSONAL)
 
 data class Nota(
     val id: String,
@@ -39,7 +51,30 @@ data class Nota(
     }
 }
 
-data class Estanteria(val notas: List<Nota> = emptyList(), val carpetas: List<Carpeta> = emptyList())
+data class Estanteria(val notas: List<Nota> = emptyList(), val carpetas: List<Carpeta> = emptyList()) {
+    // ——— lo que se hace con varias notas elegidas a la vez ———
+
+    private fun cambiaEstas(ids: Set<String>, cambio: (Nota) -> Nota) =
+        copy(notas = notas.map { if (it.id in ids) cambio(it) else it })
+
+    /** A un cuaderno ([carpeta] = null: sin cuaderno). Un cuaderno que no existe no mueve nada. */
+    fun mueve(ids: Set<String>, carpeta: String?): Estanteria {
+        if (carpeta != null && carpetas.none { it.id == carpeta }) return this
+        return cambiaEstas(ids) { it.copy(carpeta = carpeta) }
+    }
+
+    fun marcaFavoritas(ids: Set<String>, favorita: Boolean) = cambiaEstas(ids) { it.copy(favorita = favorita) }
+
+    /** A la papelera; las que ya estaban se quedan con su fecha (no se les alarga el plazo). */
+    fun aPapelera(ids: Set<String>, ahora: Long) = cambiaEstas(ids) { if (it.papelera == null) it.copy(papelera = ahora) else it }
+
+    fun restaura(ids: Set<String>) = cambiaEstas(ids) { it.copy(papelera = null) }
+
+    fun sin(ids: Set<String>) = copy(notas = notas.filter { it.id !in ids })
+
+    /** Los cuadernos de un grupo, en el orden en que se crearon. */
+    fun cuadernos(tipo: TipoCuaderno) = carpetas.filter { it.tipo == tipo }
+}
 
 /**
  * Todo lo de Kora en el aparato, sin nube:
@@ -56,7 +91,12 @@ class Biblioteca(private val raiz: File) {
         if (!f.exists()) return Estanteria()
         val j = runCatching { JSONObject(f.readText()) }.getOrElse { return Estanteria() }
         val carpetas = j.optJSONArray("carpetas").objetos().map {
-            Carpeta(it.getString("id"), it.optString("nombre", "Carpeta"), it.optInt("color", 0xFF8FB4FF.toInt()))
+            Carpeta(
+                it.getString("id"),
+                it.optString("nombre", "Cuaderno"),
+                it.optInt("color", 0xFF8FB4FF.toInt()),
+                TipoCuaderno.de(it.optString("tipo")),
+            )
         }
         val notas = j.optJSONArray("notas").objetos().map {
             Nota(
@@ -84,7 +124,7 @@ class Biblioteca(private val raiz: File) {
         val j = JSONObject()
         j.put("version", 1)
         j.put("carpetas", JSONArray().apply {
-            e.carpetas.forEach { put(JSONObject().put("id", it.id).put("nombre", it.nombre).put("color", it.color)) }
+            e.carpetas.forEach { put(JSONObject().put("id", it.id).put("nombre", it.nombre).put("color", it.color).put("tipo", it.tipo.id)) }
         })
         j.put("notas", JSONArray().apply {
             e.notas.forEach { n ->

@@ -1,9 +1,12 @@
 package com.nocheconfy.kora.ui
 
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +33,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -37,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,10 +53,13 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -58,8 +67,11 @@ import androidx.compose.ui.unit.sp
 import com.nocheconfy.kora.R
 import com.nocheconfy.kora.modelo.Biblioteca
 import com.nocheconfy.kora.modelo.Carpeta
+import com.nocheconfy.kora.modelo.FormatoArchivo
 import com.nocheconfy.kora.modelo.Nota
+import com.nocheconfy.kora.modelo.TipoCuaderno
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.text.Normalizer
@@ -92,12 +104,14 @@ private sealed interface Seccion {
 
 private sealed interface Dialogo {
     data object NuevaNota : Dialogo
-    data object NuevaCarpeta : Dialogo
+    /** Un cuaderno nuevo; si viene de «Mover a», las notas de [mover] se meten en él. */
+    data class NuevaCarpeta(val tipo: TipoCuaderno, val mover: Set<String> = emptySet()) : Dialogo
     data object VaciarPapelera : Dialogo
     data class DeNota(val id: String) : Dialogo
     data class Renombrar(val id: String) : Dialogo
-    data class Mover(val id: String) : Dialogo
-    data class BorrarNota(val id: String) : Dialogo
+    data class Mover(val ids: Set<String>) : Dialogo
+    data class Compartir(val ids: Set<String>) : Dialogo
+    data class BorrarNotas(val ids: Set<String>) : Dialogo
     data class DeCarpeta(val id: String) : Dialogo
     data class RenombrarCarpeta(val id: String) : Dialogo
 }
@@ -113,13 +127,14 @@ private fun String.conMayuscula() = replaceFirstChar { it.titlecase(Locale.forLa
 fun BibliotecaPantalla(kora: Kora, alAbrir: (String) -> Unit) {
     var clave by rememberSaveable { mutableStateOf("todas") }
     val seccion = Seccion.de(clave).let { s ->
-        // si la carpeta ya no existe, a «Todas»
+        // si el cuaderno ya no existe, a «Todas»
         if (s is Seccion.DeCarpeta && kora.estanteria.carpetas.none { it.id == s.id }) Seccion.Todas else s
     }
     var busca by rememberSaveable { mutableStateOf("") }
     var porNombre by rememberSaveable { mutableStateOf(false) }
     var enLista by rememberSaveable { mutableStateOf(false) }
     var dialogo by remember { mutableStateOf<Dialogo?>(null) }
+    var elegidas by remember { mutableStateOf(emptySet<String>()) }
 
     val e = kora.estanteria
     val vivas = e.notas.filter { it.papelera == null }
@@ -134,11 +149,35 @@ fun BibliotecaPantalla(kora: Kora, alAbrir: (String) -> Unit) {
         .filter { q.isEmpty() || sinAcentos(it.titulo).contains(q) }
         .let { l -> if (porNombre) l.sortedWith { a, b -> cotejo.compare(a.titulo, b.titulo) } else l.sortedByDescending { it.cambiada } }
 
+    // Selección: solo cuenta lo que se ve (una nota borrada o movida fuera deja de estar marcada).
+    val idsVistas = vistas.map { it.id }.toSet()
+    val marcadas = elegidas intersect idsVistas
+    val eligiendo = marcadas.isNotEmpty()
+    LaunchedEffect(seccion.clave) { elegidas = emptySet() }
+    BackHandler(enabled = eligiendo) { elegidas = emptySet() }
+    val alterna: (String) -> Unit = { id -> elegidas = if (id in marcadas) marcadas - id else marcadas + id }
+    val soltar = { elegidas = emptySet() }
+
     val titulo = when (seccion) {
         Seccion.Todas -> "Todas las notas"
         Seccion.Favoritas -> "Favoritas"
         Seccion.Papelera -> "Papelera"
-        is Seccion.DeCarpeta -> e.carpetas.firstOrNull { it.id == seccion.id }?.nombre ?: "Carpeta"
+        is Seccion.DeCarpeta -> e.carpetas.firstOrNull { it.id == seccion.id }?.nombre ?: "Cuaderno"
+    }
+    val opcionesCuaderno: (() -> Unit)? = (seccion as? Seccion.DeCarpeta)?.let { s -> { dialogo = Dialogo.DeCarpeta(s.id) } }
+
+    val acciones = @Composable {
+        Acciones(
+            notas = vistas.filter { it.id in marcadas },
+            enPapelera = seccion == Seccion.Papelera,
+            alMover = { dialogo = Dialogo.Mover(marcadas) },
+            alCompartir = { dialogo = Dialogo.Compartir(marcadas) },
+            alFavoritas = { v -> kora.marcaFavoritas(marcadas, v); soltar() },
+            alRenombrar = { dialogo = Dialogo.Renombrar(marcadas.first()) },
+            alPapelera = { kora.aPapelera(marcadas); soltar() },
+            alRestaurar = { kora.restaura(marcadas); soltar() },
+            alBorrar = { dialogo = Dialogo.BorrarNotas(marcadas) },
+        )
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Tema.negro)) {
@@ -150,7 +189,7 @@ fun BibliotecaPantalla(kora: Kora, alAbrir: (String) -> Unit) {
                     seccion = seccion,
                     alElegir = { clave = it.clave },
                     alNuevaNota = { dialogo = Dialogo.NuevaNota },
-                    alNuevaCarpeta = { dialogo = Dialogo.NuevaCarpeta },
+                    alNuevaCarpeta = { dialogo = Dialogo.NuevaCarpeta(it) },
                     alCarpeta = { dialogo = Dialogo.DeCarpeta(it) },
                 )
             }
@@ -161,31 +200,59 @@ fun BibliotecaPantalla(kora: Kora, alAbrir: (String) -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(if (ancha) 20.dp else 14.dp),
             ) {
                 if (ancha) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Texto(titulo, Tema.titulo, Modifier.semantics { heading() }.widthIn(max = 420.dp), lineas = 1)
-                        Texto(cuantas(enSeccion.size), Tema.estilo(15.sp, color = Tema.textoGris))
-                        Spacer(Modifier.weight(1f))
-                        Campo(busca, { busca = it }, "Buscar por nombre", Modifier.width(300.dp), icono = Iconos.buscar)
-                        BotonIcono(if (enLista) Iconos.cuadricula else Iconos.lista, if (enLista) "Ver en cuadrícula" else "Ver en lista", { enLista = !enLista }, fondo = Tema.tarjeta)
-                        Boton(if (porNombre) "Por nombre" else "Más recientes", { porNombre = !porNombre })
+                    // la misma altura con y sin selección: las notas no saltan al mantener pulsada una
+                    Row(Modifier.height(46.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (eligiendo) {
+                            Cuenta(marcadas.size, alSalir = soltar, grande = true)
+                            Box(Modifier.weight(1f)) { acciones() }
+                            Boton(if (marcadas.size == vistas.size) "Quitar todas" else "Elegir todas", {
+                                elegidas = if (marcadas.size == vistas.size) emptySet() else idsVistas
+                            })
+                        } else {
+                            Texto(titulo, Tema.titulo, Modifier.semantics { heading() }.widthIn(max = 420.dp), lineas = 1)
+                            if (opcionesCuaderno != null) BotonIcono(Iconos.masOpciones, "Opciones del cuaderno", opcionesCuaderno, tam = 40.dp, color = Tema.textoSuave)
+                            Texto(cuantas(enSeccion.size), Tema.estilo(15.sp, color = Tema.textoGris))
+                            Spacer(Modifier.weight(1f))
+                            Campo(busca, { busca = it }, "Buscar por nombre", Modifier.width(300.dp), icono = Iconos.buscar)
+                            BotonIcono(if (enLista) Iconos.cuadricula else Iconos.lista, if (enLista) "Ver en cuadrícula" else "Ver en lista", { enLista = !enLista }, fondo = Tema.tarjeta)
+                            Boton(if (porNombre) "Por nombre" else "Más recientes", { porNombre = !porNombre })
+                        }
                     }
                 } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Logo()
-                        Spacer(Modifier.weight(1f))
-                        BotonIcono(if (enLista) Iconos.cuadricula else Iconos.lista, if (enLista) "Ver en cuadrícula" else "Ver en lista", { enLista = !enLista }, fondo = Tema.tarjeta)
-                        Boton("Nueva", { dialogo = Dialogo.NuevaNota }, principal = true, icono = Iconos.mas)
+                    Row(Modifier.height(46.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (eligiendo) {
+                            Cuenta(marcadas.size, alSalir = soltar, grande = false)
+                            Spacer(Modifier.weight(1f))
+                            Boton(if (marcadas.size == vistas.size) "Quitar todas" else "Elegir todas", {
+                                elegidas = if (marcadas.size == vistas.size) emptySet() else idsVistas
+                            })
+                        } else {
+                            Logo()
+                            Spacer(Modifier.weight(1f))
+                            BotonIcono(if (enLista) Iconos.cuadricula else Iconos.lista, if (enLista) "Ver en cuadrícula" else "Ver en lista", { enLista = !enLista }, fondo = Tema.tarjeta)
+                            Boton("Nueva", { dialogo = Dialogo.NuevaNota }, principal = true, icono = Iconos.mas)
+                        }
                     }
-                    Campo(busca, { busca = it }, "Buscar por nombre", Modifier.fillMaxWidth(), icono = Iconos.buscar)
+                    if (eligiendo) {
+                        Box(Modifier.fillMaxWidth().height(46.dp)) { acciones() }
+                    } else {
+                        Campo(busca, { busca = it }, "Buscar por nombre", Modifier.fillMaxWidth(), icono = Iconos.buscar)
+                    }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pastilla("Todas", seccion == Seccion.Todas, { clave = "todas" })
                         Pastilla("Favoritas", seccion == Seccion.Favoritas, { clave = "favoritas" })
-                        e.carpetas.forEach { c -> Pastilla(c.nombre, seccion == Seccion.DeCarpeta(c.id), { clave = "c:${c.id}" }) }
-                        Pastilla("Carpeta", false, { dialogo = Dialogo.NuevaCarpeta }, icono = Iconos.mas)
+                        (e.cuadernos(TipoCuaderno.ASIGNATURA) + e.cuadernos(TipoCuaderno.PERSONAL)).forEach { c ->
+                            Pastilla(c.nombre, seccion == Seccion.DeCarpeta(c.id), { clave = "c:${c.id}" })
+                        }
+                        Pastilla("Cuaderno", false, { dialogo = Dialogo.NuevaCarpeta(TipoCuaderno.ASIGNATURA) }, icono = Iconos.mas)
                         Pastilla("Papelera", seccion == Seccion.Papelera, { clave = "papelera" })
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Texto(titulo, Tema.tituloPequeno, Modifier.weight(1f).semantics { heading() }, lineas = 1)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        // el título se corta antes que el botón de orden, que va siempre al borde
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            Texto(titulo, Tema.tituloPequeno, Modifier.weight(1f, fill = false).semantics { heading() }, lineas = 1)
+                            if (opcionesCuaderno != null) BotonIcono(Iconos.masOpciones, "Opciones del cuaderno", opcionesCuaderno, tam = 40.dp, color = Tema.textoSuave)
+                        }
                         Boton(if (porNombre) "Por nombre" else "Recientes", { porNombre = !porNombre })
                     }
                 }
@@ -209,10 +276,14 @@ fun BibliotecaPantalla(kora: Kora, alAbrir: (String) -> Unit) {
                         items(vistas, key = { it.id }) { n ->
                             val carpeta = n.carpeta?.let { id -> e.carpetas.firstOrNull { it.id == id } }
                             val meta = metaDe(n, carpeta, seccion)
+                            val alPulsar = {
+                                if (eligiendo) alterna(n.id) else abre(kora, n, alAbrir) { dialogo = Dialogo.DeNota(n.id) }
+                            }
+                            val alMantener = { alterna(n.id) }
                             if (enLista) {
-                                FilaNota(kora, n, meta, alAbrir = { abre(kora, n, alAbrir) { dialogo = Dialogo.DeNota(n.id) } }, alMenu = { dialogo = Dialogo.DeNota(n.id) })
+                                FilaNota(kora, n, meta, eligiendo, n.id in marcadas, alPulsar, alMantener, alMenu = { dialogo = Dialogo.DeNota(n.id) })
                             } else {
-                                TarjetaNota(kora, n, meta, alAbrir = { abre(kora, n, alAbrir) { dialogo = Dialogo.DeNota(n.id) } }, alMenu = { dialogo = Dialogo.DeNota(n.id) })
+                                TarjetaNota(kora, n, meta, eligiendo, n.id in marcadas, alPulsar, alMantener)
                             }
                         }
                         if (!enLista) item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(8.dp)) }
@@ -222,7 +293,15 @@ fun BibliotecaPantalla(kora: Kora, alAbrir: (String) -> Unit) {
         }
     }
 
-    Dialogos(kora, dialogo, seccion, alCerrar = { dialogo = null }, alCambiar = { dialogo = it }, alAbrir = alAbrir, alIrA = { clave = it.clave })
+    Dialogos(
+        kora, dialogo, seccion,
+        alCerrar = { dialogo = null },
+        alCambiar = { dialogo = it },
+        alAbrir = alAbrir,
+        alIrA = { clave = it.clave },
+        alSoltar = soltar,
+        alElegir = { elegidas = setOf(it) },
+    )
 }
 
 /** Una nota de la papelera no se abre: se ofrece restaurarla. */
@@ -253,13 +332,66 @@ private fun Logo() {
     }
 }
 
+/** «✕  3 seleccionadas»: el principio de la barra de selección. */
+@Composable
+private fun Cuenta(n: Int, alSalir: () -> Unit, grande: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        BotonIcono(Iconos.cerrar, "Salir de la selección", alSalir, fondo = Tema.tarjeta)
+        Texto(
+            if (n == 1) "1 seleccionada" else "$n seleccionadas",
+            if (grande) Tema.tituloPequeno else Tema.estilo(18.sp, 700),
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            lineas = 1,
+        )
+    }
+}
+
+/** Lo que se puede hacer con las notas marcadas. En la papelera, solo restaurarlas o borrarlas. */
+@Composable
+private fun Acciones(
+    notas: List<Nota>,
+    enPapelera: Boolean,
+    alMover: () -> Unit,
+    alCompartir: () -> Unit,
+    alFavoritas: (Boolean) -> Unit,
+    alRenombrar: () -> Unit,
+    alPapelera: () -> Unit,
+    alRestaurar: () -> Unit,
+    alBorrar: () -> Unit,
+) {
+    BoxWithConstraints {
+        // «Mover a» y «Compartir» siempre con su nombre; el resto, si no cabe, solo con el icono
+        val compacta = maxWidth < 860.dp
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (enPapelera) {
+                Boton("Restaurar", alRestaurar, icono = Iconos.restaurar)
+                Boton("Borrar para siempre", alBorrar, icono = Iconos.papelera, peligro = true)
+            } else {
+                val todasFavoritas = notas.isNotEmpty() && notas.all { it.favorita }
+                val favorita = if (todasFavoritas) "Quitar de favoritas" else "Marcar como favorita"
+                Boton("Mover a", alMover, icono = Iconos.carpeta)
+                Boton("Compartir", alCompartir, icono = Iconos.compartir)
+                if (compacta) {
+                    BotonIcono(Iconos.estrella, favorita, { alFavoritas(!todasFavoritas) }, fondo = Tema.activo, tam = 46.dp, activo = todasFavoritas)
+                    if (notas.size == 1) BotonIcono(Iconos.lapizFino, "Cambiar el nombre", alRenombrar, fondo = Tema.activo, tam = 46.dp)
+                    BotonIcono(Iconos.papelera, "Mandar a la papelera", alPapelera, fondo = Tema.activo, color = Tema.peligro, tam = 46.dp)
+                } else {
+                    Boton(if (todasFavoritas) "Quitar de favoritas" else "Favorita", { alFavoritas(!todasFavoritas) }, icono = Iconos.estrella)
+                    if (notas.size == 1) Boton("Cambiar el nombre", alRenombrar, icono = Iconos.lapizFino)
+                    Boton("Papelera", alPapelera, icono = Iconos.papelera, peligro = true)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Lateral(
     kora: Kora,
     seccion: Seccion,
     alElegir: (Seccion) -> Unit,
     alNuevaNota: () -> Unit,
-    alNuevaCarpeta: () -> Unit,
+    alNuevaCarpeta: (TipoCuaderno) -> Unit,
     alCarpeta: (String) -> Unit,
 ) {
     val e = kora.estanteria
@@ -276,18 +408,25 @@ private fun Lateral(
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Entrada("Todas las notas", vivas.size, seccion == Seccion.Todas, { alElegir(Seccion.Todas) })
             Entrada("Favoritas", vivas.count { it.favorita }, seccion == Seccion.Favoritas, { alElegir(Seccion.Favoritas) })
-            Row(Modifier.padding(start = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Texto("Carpetas", Tema.estilo(13.sp, color = Tema.textoGris), Modifier.weight(1f))
-                BotonIcono(Iconos.mas, "Nueva carpeta", alNuevaCarpeta, tam = 36.dp, color = Tema.textoSuave)
-            }
-            if (e.carpetas.isEmpty()) {
-                Texto("Agrupa tus notas en carpetas con el +.", Tema.estilo(13.sp, color = Tema.textoGris), Modifier.padding(horizontal = 12.dp))
-            }
-            e.carpetas.forEach { c ->
-                Entrada(
-                    c.nombre, vivas.count { it.carpeta == c.id }, seccion == Seccion.DeCarpeta(c.id),
-                    { alElegir(Seccion.DeCarpeta(c.id)) }, color = Color(c.color), alMantener = { alCarpeta(c.id) },
-                )
+            TipoCuaderno.entries.forEach { tipo ->
+                val nuevo = if (tipo == TipoCuaderno.ASIGNATURA) "Nueva asignatura" else "Nuevo cuaderno personal"
+                Row(Modifier.padding(start = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Texto(tipo.grupo, Tema.estilo(13.sp, color = Tema.textoGris), Modifier.weight(1f).semantics { heading() })
+                    BotonIcono(Iconos.mas, nuevo, { alNuevaCarpeta(tipo) }, tam = 36.dp, color = Tema.textoSuave)
+                }
+                val suyos = e.cuadernos(tipo)
+                if (suyos.isEmpty()) {
+                    Texto(
+                        if (tipo == TipoCuaderno.ASIGNATURA) "Un cuaderno para cada asignatura: créalo con el +." else "Para lo que no es de clase: ideas, dibujos, listas.",
+                        Tema.estilo(13.sp, color = Tema.textoGris), Modifier.padding(horizontal = 12.dp),
+                    )
+                }
+                suyos.forEach { c ->
+                    Entrada(
+                        c.nombre, vivas.count { it.carpeta == c.id }, seccion == Seccion.DeCarpeta(c.id),
+                        { alElegir(Seccion.DeCarpeta(c.id)) }, color = Color(c.color), alMantener = { alCarpeta(c.id) },
+                    )
+                }
             }
         }
         Entrada("Papelera", e.notas.count { it.papelera != null }.takeIf { it > 0 }, seccion == Seccion.Papelera, { alElegir(Seccion.Papelera) }, icono = Iconos.papelera)
@@ -308,7 +447,7 @@ private fun Entrada(
     Row(
         Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(12.dp))
             .background(if (activa) Tema.activo else Color.Transparent)
-            .combinedClickable(role = Role.Button, onClick = alPulsar, onLongClick = alMantener, onLongClickLabel = if (alMantener != null) "Opciones de la carpeta" else null)
+            .combinedClickable(role = Role.Button, onClick = alPulsar, onLongClick = alMantener, onLongClickLabel = if (alMantener != null) "Opciones del cuaderno" else null)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -335,16 +474,41 @@ private fun Miniatura(kora: Kora, n: Nota, modifier: Modifier = Modifier) {
     }
 }
 
+/** El círculo de la selección: vacío mientras se elige, relleno de azul con la marca si está elegida. */
+@Composable
+private fun Circulo(elegida: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(28.dp).clip(CircleShape)
+            .background(if (elegida) Tema.acento else Color.White.copy(alpha = 0.92f))
+            .border(2.dp, if (elegida) Tema.acento else Color(0xFF8A8A90), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (elegida) Icono(Iconos.listo, Tema.sobreAcento, 18.dp)
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TarjetaNota(kora: Kora, n: Nota, meta: String, alAbrir: () -> Unit, alMenu: () -> Unit) {
+private fun TarjetaNota(kora: Kora, n: Nota, meta: String, eligiendo: Boolean, elegida: Boolean, alPulsar: () -> Unit, alMantener: () -> Unit) {
     Column(
         Modifier.clip(RoundedCornerShape(16.dp))
-            .combinedClickable(role = Role.Button, onClick = alAbrir, onLongClick = alMenu, onLongClickLabel = "Opciones de la nota"),
+            .combinedClickable(
+                role = if (eligiendo) Role.Checkbox else Role.Button,
+                onClick = alPulsar,
+                onLongClick = alMantener,
+                onLongClickLabel = if (elegida) "Quitar de la selección" else "Seleccionar",
+            )
+            .semantics { if (eligiendo) selected = elegida },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box {
-            Miniatura(kora, n, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
+            val forma = RoundedCornerShape(14.dp)
+            Miniatura(
+                kora, n,
+                Modifier.fillMaxWidth().aspectRatio(1f).clip(forma)
+                    .then(if (elegida) Modifier.border(3.dp, Tema.acento, forma) else Modifier),
+            )
+            if (eligiendo) Circulo(elegida, Modifier.align(Alignment.TopStart).padding(10.dp))
             if (n.favorita) {
                 Box(
                     Modifier.align(Alignment.TopEnd).padding(8.dp).size(30.dp).clip(RoundedCornerShape(50)).background(Tema.negro.copy(alpha = 0.6f)),
@@ -361,21 +525,28 @@ private fun TarjetaNota(kora: Kora, n: Nota, meta: String, alAbrir: () -> Unit, 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FilaNota(kora: Kora, n: Nota, meta: String, alAbrir: () -> Unit, alMenu: () -> Unit) {
+private fun FilaNota(kora: Kora, n: Nota, meta: String, eligiendo: Boolean, elegida: Boolean, alPulsar: () -> Unit, alMantener: () -> Unit, alMenu: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Tema.panel)
-            .combinedClickable(role = Role.Button, onClick = alAbrir, onLongClick = alMenu, onLongClickLabel = "Opciones de la nota")
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (elegida) Tema.activo else Tema.panel)
+            .combinedClickable(
+                role = if (eligiendo) Role.Checkbox else Role.Button,
+                onClick = alPulsar,
+                onLongClick = alMantener,
+                onLongClickLabel = if (elegida) "Quitar de la selección" else "Seleccionar",
+            )
+            .semantics { if (eligiendo) selected = elegida }
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        if (eligiendo) Circulo(elegida, Modifier.padding(start = 4.dp))
         Miniatura(kora, n, Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Texto(n.titulo, Tema.estilo(16.sp, 600), lineas = 1)
             Texto(meta, Tema.pequeno, lineas = 1)
         }
         if (n.favorita) Icono(Iconos.estrella, Tema.textoSuave, 18.dp)
-        BotonIcono(Iconos.masOpciones, "Opciones de ${n.titulo}", alMenu)
+        if (!eligiendo) BotonIcono(Iconos.masOpciones, "Opciones de ${n.titulo}", alMenu)
     }
 }
 
@@ -386,7 +557,7 @@ private fun Vacio(seccion: Seccion, busca: String, alNueva: () -> Unit) {
         seccion == Seccion.Todas -> "Aún no tienes notas" to "Crea la primera: una hoja en blanco para escribir o dibujar con el lápiz."
         seccion == Seccion.Favoritas -> "Sin favoritas" to "Mantén pulsada una nota y márcala como favorita para tenerla aquí a mano."
         seccion == Seccion.Papelera -> "La papelera está vacía" to "Lo que mandes aquí se puede recuperar durante 30 días."
-        else -> "Esta carpeta está vacía" to "Mantén pulsada una nota y muévela aquí, o crea una nueva."
+        else -> "Este cuaderno está vacío" to "Mantén pulsadas tus notas y elige «Mover a» para traerlas, o crea una nueva."
     }
     Column(Modifier.fillMaxWidth().padding(top = 60.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Icono(if (seccion == Seccion.Papelera) Iconos.papelera else Iconos.pagina, Tema.textoGris, 40.dp)
@@ -399,6 +570,9 @@ private fun Vacio(seccion: Seccion, busca: String, alNueva: () -> Unit) {
     }
 }
 
+private fun nombreNuevo(nombre: String, tipo: TipoCuaderno) =
+    nombre.trim().ifEmpty { if (tipo == TipoCuaderno.ASIGNATURA) "Asignatura" else "Cuaderno" }
+
 @Composable
 private fun Dialogos(
     kora: Kora,
@@ -408,6 +582,8 @@ private fun Dialogos(
     alCambiar: (Dialogo) -> Unit,
     alAbrir: (String) -> Unit,
     alIrA: (Seccion) -> Unit,
+    alSoltar: () -> Unit,
+    alElegir: (String) -> Unit,
 ) {
     when (dialogo) {
         null -> Unit
@@ -425,9 +601,16 @@ private fun Dialogos(
                 Texto("Se guarda en «${it.nombre}».", Tema.pequeno)
             }
         }
-        Dialogo.NuevaCarpeta -> VentanaCarpeta("Nueva carpeta", "", Tema.coloresCarpeta[kora.estanteria.carpetas.size % Tema.coloresCarpeta.size], "Crear", alCerrar) { nombre, color ->
-            val c = kora.nuevaCarpeta(nombre, color)
-            alCerrar(); alIrA(Seccion.DeCarpeta(c.id))
+        is Dialogo.NuevaCarpeta -> {
+            val color = Tema.coloresCarpeta[kora.estanteria.carpetas.size % Tema.coloresCarpeta.size]
+            VentanaCarpeta("Nuevo cuaderno", "", color, dialogo.tipo, "Crear", alCerrar) { nombre, elegido, tipo ->
+                val c = kora.nuevaCarpeta(nombreNuevo(nombre, tipo), elegido, tipo)
+                if (dialogo.mover.isNotEmpty()) {
+                    kora.mueve(dialogo.mover, c.id)
+                    alSoltar()
+                }
+                alCerrar(); alIrA(Seccion.DeCarpeta(c.id))
+            }
         }
         Dialogo.VaciarPapelera -> Confirma(
             "¿Vaciar la papelera?",
@@ -439,14 +622,16 @@ private fun Dialogos(
             Ventana(n.titulo, alCerrar) {
                 if (n.papelera != null) {
                     Opcion("Restaurar", Iconos.restaurar, { kora.restaura(n.id); alCerrar() })
-                    Opcion("Borrar para siempre", Iconos.papelera, { alCambiar(Dialogo.BorrarNota(n.id)) }, peligro = true)
+                    Opcion("Borrar para siempre", Iconos.papelera, { alCambiar(Dialogo.BorrarNotas(setOf(n.id))) }, peligro = true)
                 } else {
                     Opcion("Abrir", Iconos.pagina, { alCerrar(); alAbrir(n.id) })
+                    Opcion("Seleccionar varias", Iconos.listo, { alCerrar(); alElegir(n.id) })
                     Opcion("Cambiar el nombre", Iconos.lapizFino, { alCambiar(Dialogo.Renombrar(n.id)) })
                     Opcion(if (n.favorita) "Quitar de favoritas" else "Marcar como favorita", Iconos.estrella, {
                         kora.cambia(n.copy(favorita = !n.favorita)); alCerrar()
                     })
-                    Opcion("Mover a una carpeta", Iconos.carpeta, { alCambiar(Dialogo.Mover(n.id)) })
+                    Opcion("Mover a un cuaderno", Iconos.carpeta, { alCambiar(Dialogo.Mover(setOf(n.id))) })
+                    Opcion("Compartir", Iconos.compartir, { alCambiar(Dialogo.Compartir(setOf(n.id))) })
                     Opcion("Mandar a la papelera", Iconos.papelera, { kora.aPapelera(n.id); alCerrar() }, peligro = true)
                 }
             }
@@ -454,56 +639,189 @@ private fun Dialogos(
         is Dialogo.Renombrar -> {
             val n = kora.nota(dialogo.id) ?: return alCerrar()
             VentanaNombre("Cambiar el nombre", n.titulo, alCerrar, alGuardar = {
-                kora.cambia(n.copy(titulo = it.trim().ifEmpty { n.titulo })); alCerrar()
+                kora.cambia(n.copy(titulo = it.trim().ifEmpty { n.titulo })); alSoltar(); alCerrar()
             })
         }
         is Dialogo.Mover -> {
-            val n = kora.nota(dialogo.id) ?: return alCerrar()
-            Ventana("Mover «${n.titulo}»", alCerrar) {
-                Opcion("Sin carpeta" + if (n.carpeta == null) "  · aquí" else "", Iconos.pagina, { kora.cambia(n.copy(carpeta = null)); alCerrar() })
-                kora.estanteria.carpetas.forEach { c ->
-                    Opcion(c.nombre + if (n.carpeta == c.id) "  · aquí" else "", Iconos.carpeta, { kora.cambia(n.copy(carpeta = c.id)); alCerrar() })
-                }
-                Opcion("Nueva carpeta", Iconos.mas, { alCambiar(Dialogo.NuevaCarpeta) })
-            }
+            val notas = dialogo.ids.mapNotNull { kora.nota(it) }
+            if (notas.isEmpty()) return alCerrar()
+            VentanaMover(
+                kora, notas, alCerrar,
+                alMover = { carpeta -> kora.mueve(dialogo.ids, carpeta); alSoltar(); alCerrar() },
+                alNuevo = { tipo -> alCambiar(Dialogo.NuevaCarpeta(tipo, dialogo.ids)) },
+            )
         }
-        is Dialogo.BorrarNota -> {
-            val n = kora.nota(dialogo.id) ?: return alCerrar()
-            Confirma("¿Borrar «${n.titulo}» para siempre?", "No se puede recuperar.", "Borrar", alCerrar) {
-                kora.borraParaSiempre(n.id); alCerrar()
+        is Dialogo.Compartir -> {
+            val notas = dialogo.ids.mapNotNull { kora.nota(it) }.sortedByDescending { it.cambiada }
+            if (notas.isEmpty()) return alCerrar()
+            VentanaCompartir(kora, notas, alCerrar, alHecho = { alSoltar(); alCerrar() })
+        }
+        is Dialogo.BorrarNotas -> {
+            val notas = dialogo.ids.mapNotNull { kora.nota(it) }
+            if (notas.isEmpty()) return alCerrar()
+            val pregunta = if (notas.size == 1) "¿Borrar «${notas[0].titulo}» para siempre?" else "¿Borrar ${notas.size} notas para siempre?"
+            Confirma(pregunta, "No se puede recuperar.", "Borrar", alCerrar) {
+                kora.borraParaSiempre(dialogo.ids); alSoltar(); alCerrar()
             }
         }
         is Dialogo.DeCarpeta -> {
             val c = kora.estanteria.carpetas.firstOrNull { it.id == dialogo.id } ?: return alCerrar()
             Ventana(c.nombre, alCerrar) {
-                Opcion("Cambiar el nombre o el color", Iconos.lapizFino, { alCambiar(Dialogo.RenombrarCarpeta(c.id)) })
-                Opcion("Borrar la carpeta", Iconos.papelera, {
+                Opcion("Cambiar el nombre, el color o el tipo", Iconos.lapizFino, { alCambiar(Dialogo.RenombrarCarpeta(c.id)) })
+                Opcion("Borrar el cuaderno", Iconos.papelera, {
                     kora.borraCarpeta(c.id); alCerrar(); alIrA(Seccion.Todas)
                 }, peligro = true)
-                Texto("Al borrar la carpeta sus notas no se borran: se quedan sin carpeta.", Tema.pequeno)
+                Texto("Al borrar el cuaderno sus notas no se borran: se quedan sin cuaderno.", Tema.pequeno)
             }
         }
         is Dialogo.RenombrarCarpeta -> {
             val c = kora.estanteria.carpetas.firstOrNull { it.id == dialogo.id } ?: return alCerrar()
-            VentanaCarpeta("Carpeta", c.nombre, c.color, "Guardar", alCerrar) { nombre, color ->
-                kora.cambiaCarpeta(c.copy(nombre = nombre.trim().ifEmpty { c.nombre }, color = color)); alCerrar()
+            VentanaCarpeta("Cuaderno", c.nombre, c.color, c.tipo, "Guardar", alCerrar) { nombre, color, tipo ->
+                kora.cambiaCarpeta(c.copy(nombre = nombre.trim().ifEmpty { c.nombre }, color = color, tipo = tipo)); alCerrar()
             }
         }
     }
 }
 
+/** «Mover a»: sin cuaderno, los de asignatura y los personales, cada grupo con su «nuevo». */
 @Composable
-private fun VentanaCarpeta(titulo: String, nombre: String, color: Int, boton: String, alCerrar: () -> Unit, alGuardar: (String, Int) -> Unit) {
+private fun VentanaMover(kora: Kora, notas: List<Nota>, alCerrar: () -> Unit, alMover: (String?) -> Unit, alNuevo: (TipoCuaderno) -> Unit) {
+    val e = kora.estanteria
+    // «Aquí» solo si todas las notas ya están en ese sitio
+    val todasEn = notas.map { it.carpeta }.distinct().singleOrNull()
+    val todasEnAlgo = notas.map { it.carpeta }.distinct().size == 1
+    val titulo = if (notas.size == 1) "Mover «${notas[0].titulo}»" else "Mover ${notas.size} notas"
+    Ventana(titulo, alCerrar) {
+        FilaCuaderno("Sin cuaderno", Iconos.pagina, Tema.texto, todasEnAlgo && todasEn == null) { alMover(null) }
+        TipoCuaderno.entries.forEach { tipo ->
+            Texto(tipo.grupo, Tema.estilo(13.sp, 600, Tema.textoGris), Modifier.padding(start = 12.dp, top = 6.dp).semantics { heading() })
+            e.cuadernos(tipo).forEach { c ->
+                FilaCuaderno(c.nombre, if (tipo == TipoCuaderno.ASIGNATURA) Iconos.asignatura else Iconos.carpeta, Color(c.color), todasEnAlgo && todasEn == c.id) { alMover(c.id) }
+            }
+            Opcion(if (tipo == TipoCuaderno.ASIGNATURA) "Nueva asignatura" else "Nuevo cuaderno personal", Iconos.mas, { alNuevo(tipo) })
+        }
+    }
+}
+
+@Composable
+private fun FilaCuaderno(nombre: String, icono: ImageVector, color: Color, aqui: Boolean, alPulsar: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (aqui) Tema.encima else Color.Transparent)
+            .clickable(role = Role.Button, onClick = alPulsar)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icono(icono, color, 20.dp)
+        Texto(nombre, Tema.estilo(Tema.normal.fontSize, 500), Modifier.weight(1f), lineas = 1)
+        if (aqui) Texto("Está aquí", Tema.pequeno)
+    }
+}
+
+/** Compartir: elegir PDF, PNG o JPG (y juntar varias notas en un PDF) y abrir la hoja de compartir de Android. */
+@Composable
+private fun VentanaCompartir(kora: Kora, notas: List<Nota>, alCerrar: () -> Unit, alHecho: () -> Unit) {
+    val context = LocalContext.current
+    val alcance = rememberCoroutineScope()
+    var formato by rememberSaveable { mutableStateOf(FormatoArchivo.PDF) }
+    var juntar by rememberSaveable { mutableStateOf(true) }
+    var preparando by remember { mutableStateOf(false) }
+    var fallo by remember { mutableStateOf<String?>(null) }
+    val varias = notas.size > 1
+    val unPdf = formato == FormatoArchivo.PDF && varias && juntar
+    val archivos = when {
+        formato == FormatoArchivo.PDF -> if (unPdf) 1 else notas.size
+        else -> notas.sumOf { it.paginas.coerceAtLeast(1) }
+    }
+    val titulo = if (varias) "Compartir ${notas.size} notas" else "Compartir «${notas[0].titulo}»"
+    // el PDF de varias se llama como su cuaderno si todas son del mismo
+    val cuaderno = notas.map { it.carpeta }.distinct().singleOrNull()?.let { id -> kora.estanteria.carpetas.firstOrNull { it.id == id } }
+    val nombreJunto = cuaderno?.nombre ?: "Notas de Kora"
+
+    Ventana(titulo, { if (!preparando) alCerrar() }) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FormatoArchivo.entries.forEach { f ->
+                Pastilla(f.nombre, f == formato, { formato = f; fallo = null }, fondo = Tema.encima)
+            }
+        }
+        Texto(formato.explica, Tema.estilo(15.sp, color = Tema.textoSuave))
+        if (formato == FormatoArchivo.PDF && varias) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .toggleable(value = juntar, role = Role.Checkbox, onValueChange = { juntar = it })
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    Modifier.size(24.dp).clip(RoundedCornerShape(7.dp))
+                        .background(if (juntar) Tema.acento else Color.Transparent)
+                        .border(2.dp, if (juntar) Tema.acento else Tema.textoGris, RoundedCornerShape(7.dp)),
+                    contentAlignment = Alignment.Center,
+                ) { if (juntar) Icono(Iconos.listo, Tema.sobreAcento, 16.dp) }
+                Column(Modifier.weight(1f)) {
+                    Texto("Juntarlas en un solo PDF", Tema.estilo(16.sp, 500))
+                    Texto(if (juntar) "«$nombreJunto.pdf», una nota detrás de otra" else "Un PDF por cada nota", Tema.pequeno)
+                }
+            }
+        }
+        Texto(if (archivos == 1) "Se manda 1 archivo." else "Se mandan $archivos archivos.", Tema.pequeno)
+        fallo?.let { Texto(it, Tema.estilo(15.sp, color = Tema.peligro)) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+            Boton("Cancelar", { if (!preparando) alCerrar() })
+            Boton(if (preparando) "Preparando…" else "Compartir", {
+                if (!preparando) {
+                    preparando = true
+                    fallo = null
+                    alcance.launch {
+                        val hechos = runCatching { kora.exporta(notas, formato, unPdf, nombreJunto, Compartir.carpeta(context)) }
+                        preparando = false
+                        hechos.onSuccess { lista ->
+                            if (lista.isEmpty()) {
+                                fallo = "No hay nada que mandar."
+                            } else {
+                                val enviado = runCatching { Compartir.envia(context, lista, formato.tipo, titulo) }
+                                if (enviado.isSuccess) alHecho() else fallo = "No hay ninguna app para recibirlo."
+                            }
+                        }.onFailure { fallo = "No se ha podido preparar el archivo." }
+                    }
+                }
+            }, principal = true, icono = Iconos.compartir)
+        }
+    }
+}
+
+@Composable
+private fun VentanaCarpeta(
+    titulo: String,
+    nombre: String,
+    color: Int,
+    tipo: TipoCuaderno,
+    boton: String,
+    alCerrar: () -> Unit,
+    alGuardar: (String, Int, TipoCuaderno) -> Unit,
+) {
     var texto by remember { mutableStateOf(nombre) }
     var elegido by remember { mutableStateOf(color) }
+    var clase by remember { mutableStateOf(tipo) }
     Ventana(titulo, alCerrar) {
-        Campo(texto, { texto = it.take(40) }, "Nombre de la carpeta", Modifier.fillMaxWidth(), alListo = { alGuardar(texto, elegido) }, enfocar = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TipoCuaderno.entries.forEach { t ->
+                Pastilla(t.uno, t == clase, { clase = t }, icono = if (t == TipoCuaderno.ASIGNATURA) Iconos.asignatura else Iconos.carpeta, fondo = Tema.encima)
+            }
+        }
+        Campo(
+            texto, { texto = it.take(40) },
+            if (clase == TipoCuaderno.ASIGNATURA) "Nombre de la asignatura" else "Nombre del cuaderno",
+            Modifier.fillMaxWidth(), alListo = { alGuardar(texto, elegido, clase) }, enfocar = true, fondo = Tema.encima,
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Tema.coloresCarpeta.forEach { c -> Muestra(c, c == elegido, "Color de la carpeta", { elegido = c }, tam = 24.dp) }
+            Tema.coloresCarpeta.forEach { c -> Muestra(c, c == elegido, "Color del cuaderno", { elegido = c }, tam = 24.dp) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
             Boton("Cancelar", alCerrar)
-            Boton(boton, { alGuardar(texto, elegido) }, principal = true)
+            Boton(boton, { alGuardar(texto, elegido, clase) }, principal = true)
         }
     }
 }

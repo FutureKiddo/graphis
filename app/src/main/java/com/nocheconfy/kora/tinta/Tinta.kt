@@ -150,6 +150,20 @@ object Tinta {
         }
     }
 
+    /**
+     * Una página entera a [escala] (puntos o píxeles por unidad de la página), recortada al papel:
+     * para compartirla en PDF o en imagen. Se llama desde el hilo del disco.
+     */
+    fun pagina(c: Canvas, trazos: List<Trazo>, ancho: Float, alto: Float, fondo: Fondo, escala: Float) {
+        val m = Matrix().apply { setScale(escala, escala) }
+        c.save()
+        c.concat(m)
+        papel(c, ancho, alto, fondo)
+        c.clipRect(0f, 0f, ancho, alto)
+        for (t in trazos) runCatching { pintorMiniaturas.draw(c, stroke(t), m) }
+        c.restore()
+    }
+
     /** Una página entera en pequeño, para la biblioteca y la columna de páginas. Se llama desde el hilo del disco. */
     fun miniatura(trazos: List<Trazo>, ancho: Float, alto: Float, fondo: Fondo, pixelesAncho: Int): Bitmap {
         val e = pixelesAncho / ancho

@@ -883,7 +883,7 @@ private fun PantallaCompleta(
 fun VentanaNombre(titulo: String, inicial: String, alCerrar: () -> Unit, alGuardar: (String) -> Unit, boton: String = "Guardar") {
     var texto by remember { mutableStateOf(inicial) }
     Ventana(titulo, alCerrar) {
-        Campo(texto, { texto = it.take(80) }, "Nombre", Modifier.fillMaxWidth(), alListo = { alGuardar(texto) }, enfocar = true)
+        Campo(texto, { texto = it.take(80) }, "Nombre", Modifier.fillMaxWidth(), alListo = { alGuardar(texto) }, enfocar = true, fondo = Tema.encima)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
             Boton("Cancelar", alCerrar)
             Boton(boton, { alGuardar(texto) }, principal = true)

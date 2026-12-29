@@ -46,6 +46,9 @@ object Iconos {
     val cuadricula = linea("M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z", 1.8f)
     val hojaHorizontal = linea("M3 6h14l4 4v8H3z M17 6v4h4")
     val lapizFino = linea("M4 20l1-4L16 5l3 3L8 19z M14 7l3 3")
+    val compartir = linea("M12 3v12 M7.5 7.5L12 3l4.5 4.5 M5 12v8h14v-8")
+    /** Un libro abierto: los cuadernos de asignatura. */
+    val asignatura = linea("M4 5.5c2.5-1 5.5-1 8 .5v14c-2.5-1.5-5.5-1.5-8-.5z M20 5.5c-2.5-1-5.5-1-8 .5v14c2.5-1.5 5.5-1.5 8-.5z", 1.8f)
     /** Un lápiz de pie con el botón del lateral marcado. */
     val botonLapiz = linea("M10 3h4v13l-2 5-2-5z M14 7.5h2.5v3H14", 1.8f)
 

@@ -76,4 +76,41 @@ class BibliotecaTest {
         assertEquals(Fondo.LISO, n.fondo)
         assertEquals(7L, n.creada)
     }
+
+    @Test
+    fun elTipoDelCuadernoSeGuardaYSinElEsPersonal() {
+        val b = Biblioteca(carpeta.root)
+        val mates = Carpeta("m1", "Matemáticas", 1, TipoCuaderno.ASIGNATURA)
+        val ideas = Carpeta("i1", "Ideas", 2, TipoCuaderno.PERSONAL)
+        b.guarda(Estanteria(emptyList(), listOf(mates, ideas)))
+        assertEquals(listOf(mates, ideas), Biblioteca(carpeta.root).carga().carpetas)
+        // las carpetas de antes no tenían tipo
+        carpeta.root.resolve("biblioteca.json").writeText("""{"notas":[],"carpetas":[{"id":"v","nombre":"Vieja","color":3}]}""")
+        assertEquals(TipoCuaderno.PERSONAL, Biblioteca(carpeta.root).carga().carpetas.single().tipo)
+        assertEquals(TipoCuaderno.PERSONAL, TipoCuaderno.de("otra cosa"))
+    }
+
+    @Test
+    fun variasALaVez() {
+        val mates = Carpeta("m1", "Matemáticas", 1, TipoCuaderno.ASIGNATURA)
+        val ideas = Carpeta("i1", "Ideas", 2)
+        val e = Estanteria(listOf(nota("a"), nota("b"), nota("c", papelera = 50)), listOf(mates, ideas))
+
+        val movidas = e.mueve(setOf("a", "b"), "m1")
+        assertEquals(listOf("m1", "m1", null), movidas.notas.map { it.carpeta })
+        assertEquals(listOf(null, "m1", null), movidas.mueve(setOf("a"), null).notas.map { it.carpeta })
+        // a un cuaderno que no existe no se mueve nada
+        assertEquals(movidas, movidas.mueve(setOf("a"), "no-existe"))
+
+        assertEquals(listOf(true, false, true), e.marcaFavoritas(setOf("a", "c"), true).notas.map { it.favorita })
+
+        // la que ya estaba en la papelera guarda su fecha (sus 30 días no vuelven a empezar)
+        val tiradas = e.aPapelera(setOf("a", "c"), 900)
+        assertEquals(listOf(900L, null, 50L), tiradas.notas.map { it.papelera })
+        assertEquals(listOf(null, null, null), tiradas.restaura(setOf("a", "c")).notas.map { it.papelera })
+
+        assertEquals(listOf("b"), e.sin(setOf("a", "c", "zz")).notas.map { it.id })
+        assertEquals(listOf(mates), e.cuadernos(TipoCuaderno.ASIGNATURA))
+        assertEquals(listOf(ideas), e.cuadernos(TipoCuaderno.PERSONAL))
+    }
 }

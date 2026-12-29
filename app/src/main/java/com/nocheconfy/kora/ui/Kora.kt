@@ -11,9 +11,12 @@ import com.nocheconfy.kora.modelo.Biblioteca
 import com.nocheconfy.kora.modelo.Carpeta
 import com.nocheconfy.kora.modelo.Estanteria
 import com.nocheconfy.kora.modelo.Fondo
+import com.nocheconfy.kora.modelo.FormatoArchivo
 import com.nocheconfy.kora.modelo.Herramienta
 import com.nocheconfy.kora.modelo.Nota
+import com.nocheconfy.kora.modelo.TipoCuaderno
 import com.nocheconfy.kora.modelo.Trazo
+import com.nocheconfy.kora.tinta.Exporta
 import com.nocheconfy.kora.tinta.Tinta
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -245,8 +248,31 @@ class Kora(contexto: Context) {
         trabajo.launch { fuera.forEach { biblioteca.borraArchivos(it.id) } }
     }
 
-    fun nuevaCarpeta(nombre: String, color: Int): Carpeta {
-        val c = Carpeta(Biblioteca.nuevoId(), nombre.trim().ifEmpty { "Carpeta" }, color)
+    // ——— varias notas a la vez (la selección de la biblioteca) ———
+
+    fun mueve(ids: Set<String>, carpeta: String?) = ponEstanteria(estanteria.mueve(ids, carpeta))
+    fun marcaFavoritas(ids: Set<String>, favorita: Boolean) = ponEstanteria(estanteria.marcaFavoritas(ids, favorita))
+    fun aPapelera(ids: Set<String>) = ponEstanteria(estanteria.aPapelera(ids, System.currentTimeMillis()))
+    fun restaura(ids: Set<String>) = ponEstanteria(estanteria.restaura(ids))
+
+    fun borraParaSiempre(ids: Set<String>) {
+        ponEstanteria(estanteria.sin(ids))
+        trabajo.launch { ids.forEach { biblioteca.borraArchivos(it) } }
+    }
+
+    /**
+     * Las notas en archivos para compartir, en la carpeta [carpeta] (se vacía antes). Va por el hilo del disco:
+     * así lo último que se dibujó ya está guardado cuando se lee.
+     */
+    suspend fun exporta(notas: List<Nota>, formato: FormatoArchivo, juntar: Boolean, nombreJunto: String, carpeta: File): List<File> =
+        withContext(disco) {
+            Exporta.archivos(notas, formato, juntar, nombreJunto, carpeta) { n, p ->
+                runCatching { biblioteca.leePagina(n.id, p) }.getOrDefault(emptyList())
+            }
+        }
+
+    fun nuevaCarpeta(nombre: String, color: Int, tipo: TipoCuaderno = TipoCuaderno.PERSONAL): Carpeta {
+        val c = Carpeta(Biblioteca.nuevoId(), nombre.trim().ifEmpty { "Cuaderno" }, color, tipo)
         ponEstanteria(estanteria.copy(carpetas = estanteria.carpetas + c))
         return c
     }

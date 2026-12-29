@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -113,12 +115,12 @@ fun Boton(
 
 /** Una pastilla redonda (filtros, «Solo lápiz»...). */
 @Composable
-fun Pastilla(texto: String, activa: Boolean, alPulsar: () -> Unit, modifier: Modifier = Modifier, icono: ImageVector? = null) {
+fun Pastilla(texto: String, activa: Boolean, alPulsar: () -> Unit, modifier: Modifier = Modifier, icono: ImageVector? = null, fondo: Color = Tema.tarjeta) {
     Row(
         modifier
             .height(36.dp)
             .clip(RoundedCornerShape(50))
-            .background(if (activa) Tema.texto else Tema.tarjeta)
+            .background(if (activa) Tema.texto else fondo)
             .clickable(role = Role.Button, onClick = alPulsar)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -140,6 +142,7 @@ fun Campo(
     alListo: () -> Unit = {},
     enfocar: Boolean = false,
     icono: ImageVector? = null,
+    fondo: Color = Tema.tarjeta,
 ) {
     val foco = remember { FocusRequester() }
     if (enfocar) LaunchedEffect(Unit) { runCatching { foco.requestFocus() } }
@@ -147,7 +150,7 @@ fun Campo(
         modifier
             .height(46.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Tema.tarjeta)
+            .background(fondo)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -180,6 +183,8 @@ fun Ventana(titulo: String, alCerrar: () -> Unit, contenido: @Composable ColumnS
                 .widthIn(max = 460.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(Tema.tarjeta)
+                // con muchas opciones (cuadernos, colores) la ventana se desliza en vez de salirse
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
