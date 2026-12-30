@@ -13,16 +13,23 @@ val clave = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+// La versión puente: el paquete de antes (Kora), con la misma firma, que solo sirve para darle sus datos a Graphis.
+// ./gradlew assembleRelease -Ppuente=true
+val puente = (findProperty("puente") as String?) == "true"
+
 android {
-    namespace = "com.nocheconfy.kora"
+    namespace = "com.nocheconfy.graphis"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.nocheconfy.kora"
+        applicationId = if (puente) "com.nocheconfy.kora" else "com.nocheconfy.graphis"
         minSdk = 29
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = if (puente) 6 else 7
+        versionName = if (puente) "0.4.1" else "0.5.0"
+        manifestPlaceholders["etiqueta"] = if (puente) "Graphis (antes)" else "Graphis"
+        manifestPlaceholders["puente"] = puente.toString()
+        buildConfigField("boolean", "PUENTE", puente.toString())
     }
 
     signingConfigs {
@@ -53,6 +60,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {

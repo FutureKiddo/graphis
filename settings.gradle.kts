@@ -1,4 +1,4 @@
-// Kora: dibuja y toma apuntes con tu lápiz. App de la familia (Elysium, Apolus, Glaux, Kosmia, Nemeus, Iridia).
+// Graphis: dibuja y toma apuntes con tu lápiz. App de la familia (Elysium, Apolus, Glaux, Ethia, Nemeus, Argeus).
 pluginManagement {
     repositories {
         google()
@@ -21,5 +21,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Kora"
+rootProject.name = "Graphis"
 include(":app")

@@ -1,11 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- El cambio de nombre Kora → Graphis: solo una app con la misma firma puede leer los datos del puente. -->
+    <permission
+        android:name="com.nocheconfy.graphis.permission.MUDANZA"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.nocheconfy.graphis.permission.MUDANZA" />
+    <!-- para ofrecer quitar la app de antes (lo confirma siempre el sistema) -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+
+    <queries>
+        <package android:name="com.nocheconfy.kora" />
+        <package android:name="com.nocheconfy.graphis" />
+        <package android:name="com.nocheconfy.elysium" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="Kora"
+        android:label="${etiqueta}"
         android:supportsRtl="false"
         android:theme="@style/Tema">
         <activity
@@ -18,6 +32,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Solo encendido en la versión puente (el paquete de antes) -->
+        <provider
+            android:name=".mudanza.PuenteMudanza"
+            android:authorities="${applicationId}.mudanza"
+            android:enabled="${puente}"
+            android:exported="true"
+            android:permission="com.nocheconfy.graphis.permission.MUDANZA" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.archivos"

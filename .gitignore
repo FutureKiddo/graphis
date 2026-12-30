@@ -19,3 +19,7 @@ diseno/
 
 # la nota interna del plan (lleva rutas de este PC)
 PLAN.md
+
+# compilados de Python (herramientas/)
+__pycache__/
+*.pyc
