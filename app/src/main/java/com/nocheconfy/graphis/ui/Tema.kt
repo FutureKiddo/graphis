@@ -12,7 +12,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.nocheconfy.graphis.R
 
-/** El estilo Dylancius de la familia: fondo negro, letra blanca Inter Tight y el azul de Graphis. */
+/** El estilo de la familia: fondo negro, letra blanca Inter Tight y el azul de Graphis. */
 object Tema {
     val negro = Color(0xFF000000)
     val panel = Color(0xFF0E0E10)
